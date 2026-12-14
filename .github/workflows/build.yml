@@ -21,12 +21,12 @@ concurrency:
   group: madagascar-docker-build
   cancel-in-progress: false
 
-# full 需要完整重编译，耗时较长
-timeout-minutes: 120
-
 jobs:
   build:
     runs-on: ubuntu-latest
+    # full 需要完整重编译，耗时较长。
+    # 注意：timeout-minutes 只能写在 job 或 step 上，写在顶层会让整个 workflow 校验失败。
+    timeout-minutes: 120
 
     steps:
       # ========================================
@@ -257,7 +257,7 @@ jobs:
 
           ### Docker images
 
-          Full (含源码树与编译工具链，约 1.4 GB)：
+          Full (含源码树与编译工具链，约 1.0 GB)：
 
           \`${FULL}\`
           \`madagascar-full:latest\`
@@ -278,18 +278,38 @@ jobs:
 
           ### 镜像内可用程序
 
-          \`ls $RSFROOT/bin\` 共约 2000 个程序，含 FFT（\`sffft\`/\`fft\`）、
+          \`ls /root/RSFAPP/bin\` 共约 2000 个程序，含 FFT（\`sffft\`/\`fft\`）、
           SuiteSparse、MPI、GD/cairo 图形输出、X11 显示。
           注意：4.x 起已无 \`sfftw\` 命令，请用 \`sffft\`（SConstruct 中写 \`fft\`）。
           EOF
 
-          gh release create "${VERSION}" \
-            --repo "$GH_REPO" \
-            --title "$RELEASE_NAME" \
-            --notes-file release-notes.md \
-            "madagascar-full-${VERSION}.tar.gz" \
-            "madagascar-full-${VERSION}.tar.gz.sha256" \
-            "madagascar-slim-${VERSION}.tar.gz" \
-            "madagascar-slim-${VERSION}.tar.gz.sha256"
-
-          echo "Release created: $RELEASE_NAME"
+          # tag 只有日期，同一天上游多次提交、或重跑都会撞名；
+          # 所以先判断 release 是否已存在：存在就覆盖资产并更新说明，不存在才创建。
+          if gh release view "${VERSION}" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "Release ${VERSION} 已存在，覆盖资产并更新说明"
+            gh release upload "${VERSION}" \
+              --repo "$GH_REPO" \
+              --clobber \
+              "madagascar-full-${VERSION}.tar.gz" \
+              "madagascar-full-${VERSION}.tar.gz.sha256" \
+              "madagascar-slim-${VERSION}.tar.gz" \
+              "madagascar-slim-${VERSION}.tar.gz.sha256"
+            gh release edit "${VERSION}" \
+              --repo "$GH_REPO" \
+              --title "$RELEASE_NAME" \
+              --notes-file release-notes.md
+            echo "Release updated: $RELEASE_NAME"
+          else
+            echo "创建新的 Release ${VERSION}"
+            # --target 让 tag 指向本次运行实际使用的提交，而不是默认分支的当前 HEAD
+            gh release create "${VERSION}" \
+              --repo "$GH_REPO" \
+              --target "${{ github.sha }}" \
+              --title "$RELEASE_NAME" \
+              --notes-file release-notes.md \
+              "madagascar-full-${VERSION}.tar.gz" \
+              "madagascar-full-${VERSION}.tar.gz.sha256" \
+              "madagascar-slim-${VERSION}.tar.gz" \
+              "madagascar-slim-${VERSION}.tar.gz.sha256"
+            echo "Release created: $RELEASE_NAME"
+          fi
