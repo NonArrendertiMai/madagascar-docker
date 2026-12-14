@@ -121,6 +121,7 @@ LABEL org.ahay.src-commit="${RSF_COMMIT}" \
 
 # 运行库：主体来自编译层推导的清单，其余为 ldd 看不到但运行时必需的。
 # libgomp1 必须显式声明：多阶段镜像不保留编译层依赖。
+# openmpi-bin 同理：mpirun 是程序不是共享库，ldd 推导不到。
 # scons 必须留：slim 的用途就是跑 SConstruct 流程。
 # python3-pip / python3-setuptools 不装：只在编译期需要（builder 已装），
 # 运行时 import rsf.proj 用不到，缺了它们 slim 反而少几十 MB。
@@ -132,6 +133,7 @@ RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/80-retries \
     libx11-6 libxt6 libxext6 libxaw7 \
     libpng16-16 libjpeg-turbo8 libtiff6 \
     python3 python-is-python3 python3-numpy scons man-db \
+    openmpi-bin \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /runtime/pkgs.txt \
     && mkdir -p /root/RSFDATA /root/RSFRUN

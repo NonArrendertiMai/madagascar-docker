@@ -246,6 +246,9 @@ system/seismic    地震处理程序
 强制重建同一个上游提交（例如改了 Dockerfile）时会复用同名 tag，
 此时资产被就地覆盖，不会产生第二个 Release。
 
+**只保留最近 4 个 release**。更早的连同 tag 一起删除——每版资产合计约 1.3 GB，
+不清理会无上限增长。想长期保存某个版本，请在它被清理前自行存下 tar.gz。
+
 ### CI 上的关键设计
 
 **锁定 commit**。CI 先解析出 master 的 commit，再以 `RSF_COMMIT_PIN` 传给 `build.sh`。
@@ -254,9 +257,16 @@ system/seismic    地震处理程序
 
 **并发串行化**。`concurrency` 组保证定时任务与手动触发不会同时跑，避免抢磁盘和 release tag。
 
-**磁盘回收**。`docker builder prune -af` 在导出前清掉构建缓存（已打 tag 的镜像不受影响），
-导出前后都打印 `df -h`。GitHub runner 的 `/` 只有约 25 GB，而 full + slim + 缓存 + tarball
-容易吃紧。
+**磁盘回收**。两步：构建前先删掉 runner 上预装但用不到的 SDK
+（Android / dotnet / ghc / CodeQL / Swift，通常能腾出 10 GB 以上），
+导出前再 `docker builder prune -af` 清掉构建缓存（已打 tag 的镜像不受影响）。
+导出前后都打印 `df -h`。runner 的 `/` 开机只剩约 14 GB，而 builder 缓存 + 两个镜像
++ 两个 tar.gz 的峰值就贴在这个数上——磁盘耗尽的典型表现是"编译成功后导出失败"，
+是代价最高的那种失败。
+
+**旧 release 自动清理**。发布成功后只保留最近 4 个 release，更早的连同 tag 一起删除。
+判断只对形如 `YYYYMMDD-<7 位 SHA>` 的 tag 生效，不会误伤手工创建的 release；
+清理失败不影响本次发布结果。
 
 ---
 
@@ -571,9 +581,9 @@ slim  =  FROM ubuntu + 推导清单 + COPY RSFAPP
 
 - **`ENV PYTHONPATH` 硬编码了 `python3.12`**（Ubuntu 24.04 的默认 Python）。
   基础镜像升级到 25.04（Python 3.13）后会静默失效。
-- **slim 里没有 `mpirun`**。`openmpi-bin` 提供的是程序而不是共享库，`ldd` 推导不到，
-  所以 slim 只带 MPI 运行时库（`libopenmpi3t64`）。要跑多进程 MPI 请用 `full`，
-  或在 slim 里 `apt-get install openmpi-bin`。
+- **`openmpi-bin` 必须显式装**。`mpirun` 是程序而不是共享库，`ldd` 推导出的清单里
+  永远不会有它；缺了它 MPI 程序只能单进程跑（`slim` 曾经就是如此）。
+  现在 slim 显式装了 `openmpi-bin`，自检里也有 `command -v mpirun` 这条断言。
 - **`--depth=1` 的克隆没有历史**。`git log` 只有一条提交，无法 `blame` 或 `bisect`。
   查历史请另做克隆：`git clone --filter=blob:none https://github.com/ahay/src /tmp/hist`
   （注意：`-S` 内容搜索会触发全部 blob 下载，很占磁盘）。

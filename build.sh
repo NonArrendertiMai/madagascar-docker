@@ -193,6 +193,11 @@ smoke_test() {
             && echo "  ✅ sfin 可用" \
             || { echo "  ❌ sfin 不可用"; exit 1; }
 
+        # mpirun 是程序不是库，ldd 扫不出来；缺了它 MPI 程序只能单进程跑
+        command -v mpirun > /dev/null \
+            && echo "  ✅ mpirun 可用" \
+            || { echo "  ❌ mpirun 缺失（slim 需要 openmpi-bin）"; exit 1; }
+
         python3 -c "import numpy; print(\"  ✅ numpy\", numpy.__version__)" \
             || { echo "  ❌ numpy 不可用"; exit 1; }
 

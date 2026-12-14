@@ -36,7 +36,31 @@ jobs:
         uses: actions/checkout@v5
 
       # ========================================
-      # 2. 获取 Madagascar master 最新版本
+      # 2. 腾出磁盘空间
+      #    runner 开机只剩约 14 GB（预装的 Android/dotnet/ghc 等用不到），
+      #    而 builder 缓存 + 两镜像 + 两 tar.gz 峰值接近这个数。
+      #    磁盘耗尽的典型表现是"编译成功后导出失败"，最贵的那种失败。
+      # ========================================
+      - name: Free disk space
+        shell: bash
+        # 刻意不加 set -e：runner 镜像版本会变，某个路径不存在不该让构建失败
+        run: |
+          set -uo pipefail
+          echo "before:"
+          df -h /
+          sudo rm -rf \
+            /usr/local/lib/android \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/share/swift || true
+          sudo docker image prune -af || true
+          echo "after:"
+          df -h /
+
+      # ========================================
+      # 3. 获取 Madagascar master 最新版本
       # ========================================
       - name: Get Madagascar version
         id: madagascar
@@ -75,7 +99,7 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       # ========================================
-      # 3. 检查是否已经发布过这个 commit
+      # 4. 检查是否已经发布过这个 commit
       # ========================================
       - name: Check previous release
         id: previous
@@ -127,7 +151,7 @@ jobs:
           echo "previous_commit=$PREVIOUS_COMMIT" >> "$GITHUB_OUTPUT"
 
       # ========================================
-      # 4. 判断是否需要构建
+      # 5. 判断是否需要构建
       # ========================================
       - name: Determine whether build is required
         id: decision
@@ -162,7 +186,7 @@ jobs:
           fi
 
       # ========================================
-      # 5. 构建两个镜像（含自检）
+      # 6. 构建两个镜像（含自检）
       #    单一 Dockerfile 的 full / slim 两个目标，共用 builder 阶段，
       #    因此 compile 只执行一次。RSF_COMMIT_PIN 保证构建内容与第 2 步
       #    决策时看到的 commit 完全一致——即使期间 master 又被推了新提交。
@@ -180,7 +204,7 @@ jobs:
           ./build.sh
 
       # ========================================
-      # 6. 清理构建缓存，为导出留磁盘
+      # 7. 清理构建缓存，为导出留磁盘
       #    只删构建缓存，已打 tag 的镜像不受影响。
       # ========================================
       - name: Reclaim build cache
@@ -195,7 +219,7 @@ jobs:
           df -h / | tail -1
 
       # ========================================
-      # 7. 导出镜像
+      # 8. 导出镜像
       # ========================================
       - name: Export images
         if: steps.decision.outputs.build == 'true'
@@ -243,7 +267,7 @@ jobs:
           df -h / | tail -1
 
       # ========================================
-      # 8. 创建 GitHub Release
+      # 9. 创建 GitHub Release
       # ========================================
       - name: Create GitHub Release
         if: steps.decision.outputs.build == 'true'
@@ -270,15 +294,17 @@ jobs:
 
           ### Docker images
 
-          Full (含源码树与编译工具链，约 1.0 GB)：
+          Full (含源码树与编译工具链)：
 
           \`${FULL}\`
           \`madagascar-full:latest\`
 
-          Slim (仅运行时，约 372 MB)：
+          Slim (仅运行时，含 mpirun)：
 
           \`${SLIM}\`
           \`madagascar-slim:latest\`
+
+          体积以下方资产列表为准（不再写死数字，避免文案与实测漂移）。
 
           ### 离线导入
 
@@ -327,3 +353,15 @@ jobs:
               "madagascar-slim-${VERSION}.tar.gz.sha256"
             echo "Release created: $RELEASE_NAME"
           fi
+
+          # 只保留最近 4 个 release：资产每周约 1.36 GB，无限增长没有意义。
+          # 只动 tag 形如 YYYYMMDD-<7 位 SHA> 的，避免误伤手工创建的 release。
+          # 清理失败不算构建失败——镜像已经发布成功了。
+          KEEP=4
+          gh release list --repo "$GH_REPO" --limit 100 --json tagName --jq '.[].tagName' \
+            | { grep -E '^[0-9]{8}-[0-9a-f]{7}$' || true; } \
+            | tail -n +$((KEEP + 1)) \
+            | while read -r old; do
+                echo "清理旧 release: $old"
+                gh release delete "$old" --repo "$GH_REPO" --yes --cleanup-tag || true
+              done || echo "⚠ 旧 release 清理未完成（不影响本次发布）"
