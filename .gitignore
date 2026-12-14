@@ -6,5 +6,8 @@ RSFSRC/
 *.sha256
 release-notes.md
 
+# 本地维护笔记：仅供本地参考，不随仓库发布
+NOTES.md
+
 # 旧的本地文档（README.md 已取代，内容过时）
 *.docx
