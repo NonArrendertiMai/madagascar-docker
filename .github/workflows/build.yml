@@ -1,0 +1,295 @@
+name: Build Madagascar Docker
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "忽略上游是否更新，强制重建（Dockerfile/脚本变更时用）"
+        type: boolean
+        default: false
+
+  schedule:
+    # 每周一 05:00（UTC+8）
+    # = 周日 21:00 UTC
+    - cron: "0 21 * * 0"
+
+permissions:
+  contents: write
+
+# 防止定时任务与手动触发重叠：两次构建同时跑会互相抢磁盘和 release tag
+concurrency:
+  group: madagascar-docker-build
+  cancel-in-progress: false
+
+# full 需要完整重编译，耗时较长
+timeout-minutes: 120
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      # ========================================
+      # 1. 获取当前仓库
+      # ========================================
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # ========================================
+      # 2. 获取 Madagascar master 最新版本
+      # ========================================
+      - name: Get Madagascar version
+        id: madagascar
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "========================================"
+          echo "Checking Madagascar upstream"
+          echo "========================================"
+
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+
+          cd "$TMP_DIR"
+          git init madagascar >/dev/null
+          cd madagascar
+
+          git remote add origin https://github.com/ahay/src.git
+          git fetch --depth=1 origin master
+
+          COMMIT_SHA=$(git rev-parse FETCH_HEAD)
+          COMMIT_DATE=$(git show -s --format=%cd --date=short "$COMMIT_SHA")
+          VERSION=$(echo "$COMMIT_DATE" | tr -d '-')
+
+          echo
+          echo "Madagascar information:"
+          echo "  Commit SHA : $COMMIT_SHA"
+          echo "  Commit date: $COMMIT_DATE"
+          echo "  Version    : $VERSION"
+          echo
+
+          echo "commit=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
+          echo "commit_date=$COMMIT_DATE" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      # ========================================
+      # 3. 检查是否已经发布过这个 commit
+      # ========================================
+      - name: Check previous release
+        id: previous
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          echo "========================================"
+          echo "Checking previous release"
+          echo "========================================"
+
+          RELEASE_JSON=$(gh release list \
+            --repo "$GH_REPO" \
+            --limit 1 \
+            --json tagName,name)
+
+          echo "Release information:"
+          echo "$RELEASE_JSON"
+
+          if [ "$RELEASE_JSON" = "[]" ]; then
+            echo "first_build=true" >> "$GITHUB_OUTPUT"
+            echo "previous_commit=" >> "$GITHUB_OUTPUT"
+            echo
+            echo "No previous release found. This will be the first build."
+            exit 0
+          fi
+
+          TAG=$(echo "$RELEASE_JSON" | jq -r '.[0].tagName')
+          echo "Previous release tag: $TAG"
+
+          RELEASE_BODY=$(gh release view "$TAG" \
+            --repo "$GH_REPO" \
+            --json body \
+            --jq '.body')
+
+          PREVIOUS_COMMIT=$(echo "$RELEASE_BODY" \
+            | grep -i "Madagascar upstream commit:" \
+            | head -n 1 \
+            | sed 's/.*:[[:space:]]*//' \
+            || true)
+
+          echo
+          echo "Previous commit: ${PREVIOUS_COMMIT:-<none>}"
+
+          echo "first_build=false" >> "$GITHUB_OUTPUT"
+          echo "previous_commit=$PREVIOUS_COMMIT" >> "$GITHUB_OUTPUT"
+
+      # ========================================
+      # 4. 判断是否需要构建
+      # ========================================
+      - name: Determine whether build is required
+        id: decision
+        shell: bash
+        env:
+          CURRENT_COMMIT: ${{ steps.madagascar.outputs.commit }}
+          PREVIOUS_COMMIT: ${{ steps.previous.outputs.previous_commit }}
+          FIRST_BUILD: ${{ steps.previous.outputs.first_build }}
+          # 定时触发时 inputs 上下文为空，展开后是空字符串，不等于 "true"
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+
+          echo "========================================"
+          echo "Build decision"
+          echo "========================================"
+
+          # 强制重建优先：改了 Dockerfile / build.sh 但上游没动时必须走这条，
+          # 否则按需构建会永远跳过，新镜像永远发不出去。
+          if [ "$FORCE" = "true" ]; then
+            echo "FORCE -> 忽略上游状态，强制重建"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          elif [ "$FIRST_BUILD" = "true" ]; then
+            echo "FIRST BUILD -> build required"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          elif [ "$CURRENT_COMMIT" = "$PREVIOUS_COMMIT" ]; then
+            echo "NO UPDATE -> Madagascar master unchanged, skip"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "UPDATED -> Madagascar master changed, build required"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # ========================================
+      # 5. 构建两个镜像（含自检）
+      #    单一 Dockerfile 的 full / slim 两个目标，共用 builder 阶段，
+      #    因此 compile 只执行一次。RSF_COMMIT_PIN 保证构建内容与第 2 步
+      #    决策时看到的 commit 完全一致——即使期间 master 又被推了新提交。
+      #    自检在 build.sh 内部完成：不通过就不会产出 step output。
+      # ========================================
+      - name: Build and smoke test images
+        id: build
+        if: steps.decision.outputs.build == 'true'
+        shell: bash
+        env:
+          RSF_COMMIT_PIN: ${{ steps.madagascar.outputs.commit }}
+        run: |
+          set -euo pipefail
+          chmod +x build.sh
+          ./build.sh
+
+      # ========================================
+      # 6. 清理构建缓存，为导出留磁盘
+      #    只删构建缓存，已打 tag 的镜像不受影响。
+      # ========================================
+      - name: Reclaim build cache
+        if: steps.decision.outputs.build == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Disk before:"
+          df -h / | tail -1
+          docker builder prune -af
+          echo "Disk after:"
+          df -h / | tail -1
+
+      # ========================================
+      # 7. 导出镜像
+      # ========================================
+      - name: Export images
+        if: steps.decision.outputs.build == 'true'
+        shell: bash
+        env:
+          FULL:        ${{ steps.build.outputs.full_image }}
+          FULL_LATEST: ${{ steps.build.outputs.full_latest }}
+          SLIM:        ${{ steps.build.outputs.slim_image }}
+          SLIM_LATEST: ${{ steps.build.outputs.slim_latest }}
+          VERSION:     ${{ steps.build.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          # 镜像引用自身含冒号（madagascar-full:20261001），
+          # 所以不能用冒号做分隔符切分，直接按位置传参。
+          export_images() {
+            local name="$1" tagged="$2" latest="$3"
+            echo
+            echo "Exporting $name:"
+            echo "  $tagged"
+            echo "  $latest"
+            docker save "$tagged" "$latest" \
+              | gzip -c > "madagascar-${name}-${VERSION}.tar.gz"
+            sha256sum "madagascar-${name}-${VERSION}.tar.gz" \
+              > "madagascar-${name}-${VERSION}.tar.gz.sha256"
+            ls -lh "madagascar-${name}-${VERSION}.tar.gz"
+          }
+
+          export_images full "$FULL" "$FULL_LATEST"
+          export_images slim "$SLIM" "$SLIM_LATEST"
+
+          echo
+          df -h / | tail -1
+
+      # ========================================
+      # 8. 创建 GitHub Release
+      # ========================================
+      - name: Create GitHub Release
+        if: steps.decision.outputs.build == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.build.outputs.version }}
+          COMMIT_SHA: ${{ steps.build.outputs.commit }}
+          COMMIT_DATE: ${{ steps.build.outputs.date }}
+          FULL: ${{ steps.build.outputs.full_image }}
+          SLIM: ${{ steps.build.outputs.slim_image }}
+        run: |
+          set -euo pipefail
+
+          RELEASE_NAME="Madagascar Docker ${VERSION}"
+
+          cat > release-notes.md <<EOF
+          ## Madagascar Docker ${VERSION}
+
+          Madagascar upstream commit: ${COMMIT_SHA}
+          Commit date: ${COMMIT_DATE}
+          Architecture: linux/amd64
+
+          ### Docker images
+
+          Full (含源码树与编译工具链，约 1.4 GB)：
+
+          \`${FULL}\`
+          \`madagascar-full:latest\`
+
+          Slim (仅运行时，约 400 MB)：
+
+          \`${SLIM}\`
+          \`madagascar-slim:latest\`
+
+          ### 离线导入
+
+          \`\`\`bash
+          gunzip -c madagascar-full-${VERSION}.tar.gz | docker load
+          gunzip -c madagascar-slim-${VERSION}.tar.gz | docker load
+          \`\`\`
+
+          每个 tar.gz 同时包含版本 tag 与 \`latest\` tag。附 SHA256 校验文件。
+
+          ### 镜像内可用程序
+
+          \`ls $RSFROOT/bin\` 共约 2000 个程序，含 FFT（\`sffft\`/\`fft\`）、
+          SuiteSparse、MPI、GD/cairo 图形输出、X11 显示。
+          注意：4.x 起已无 \`sfftw\` 命令，请用 \`sffft\`（SConstruct 中写 \`fft\`）。
+          EOF
+
+          gh release create "${VERSION}" \
+            --repo "$GH_REPO" \
+            --title "$RELEASE_NAME" \
+            --notes-file release-notes.md \
+            "madagascar-full-${VERSION}.tar.gz" \
+            "madagascar-full-${VERSION}.tar.gz.sha256" \
+            "madagascar-slim-${VERSION}.tar.gz" \
+            "madagascar-slim-${VERSION}.tar.gz.sha256"
+
+          echo "Release created: $RELEASE_NAME"

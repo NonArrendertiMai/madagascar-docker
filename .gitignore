@@ -1,0 +1,10 @@
+# 构建时由 build.sh 克隆的上游源码（数百 MB，绝不入库）
+RSFSRC/
+
+# 构建 / 导出的产物
+*.tar.gz
+*.sha256
+release-notes.md
+
+# 旧的本地文档（README.md 已取代，内容过时）
+*.docx

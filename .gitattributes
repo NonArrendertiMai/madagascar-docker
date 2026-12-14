@@ -1,0 +1,12 @@
+# 统一 LF。本机 git 的系统级配置是 core.autocrlf=true，
+# 若不显式声明，clone/checkout 会把 build.sh 写成 CRLF，
+# 到 Ubuntu 上会直接报 "bash\r: No such file or directory"。
+* text=auto eol=lf
+
+*.sh text eol=lf
+*.yml text eol=lf
+Dockerfile text eol=lf
+*.md text eol=lf
+
+*.docx binary
+*.tar.gz binary

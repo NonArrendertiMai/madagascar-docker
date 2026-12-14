@@ -1,0 +1,9 @@
+# 注意：Docker 的匹配模式里 `.git` 只匹配仓库根目录的那个，
+# 要排除克隆下来的源码自带的 .git（RSFSRC/.git）必须用 **/.git。
+# 否则浅克隆的 .git 会被 COPY 进镜像，白占磁盘。
+.git
+**/.git
+.github
+README.md
+*.tar.gz
+*.sha256

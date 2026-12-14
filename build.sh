@@ -1,0 +1,288 @@
+#!/bin/bash
+
+# ============================================================
+#  Madagascar 统一构建脚本
+#
+#  用法：
+#    ./build.sh              构建 full + slim（跟随 master 最新）
+#    ./build.sh slim         只构建 slim
+#    ./build.sh full         只构建 full
+#
+#  环境变量：
+#    RSF_COMMIT_PIN=<sha>   构建指定 commit 而不跟随 master（CI 用，保证确定性）
+#    SKIP_SMOKE=1           跳过构建后自检
+#
+#  两个目标共用同一个 Dockerfile 的 builder 阶段，
+#  因此 compile 只执行一次：先构建的目标产出缓存，
+#  第二个目标直接命中 builder 层，不会重复 make。
+# ============================================================
+
+set -o pipefail
+
+# ==================== 配置参数 ====================
+DOCKER_BUILD_DIR="$(pwd)"
+SOURCE_DIR="${DOCKER_BUILD_DIR}/RSFSRC"
+RSF_REPO="https://github.com/ahay/src"
+RSF_BRANCH="master"
+
+# 固定平台，保证本地与 CI 产出的架构一致
+# （在 x86 主机上构建；arm 主机需额外配置 binfmt 模拟）
+DOCKER_BUILD_ARGS=(--platform "${DOCKER_PLATFORM:-linux/amd64}")
+
+DOCKERFILE="Dockerfile"
+ALL_VARIANTS=("full" "slim")
+
+# 命令行参数：可选地只构建部分变体
+if [ $# -gt 0 ]; then
+    VARIANTS=("$@")
+else
+    VARIANTS=("${ALL_VARIANTS[@]}")
+fi
+# =================================================
+
+print_msg() {
+    local msg="$1"
+    local color="$2"
+    local width=$(echo -n "$msg" | awk '{
+        n = 0;
+        for (i=1; i<=length($0); i++) {
+            c = substr($0, i, 1);
+            if (c ~ /[^ -~]/) n += 2;
+            else n += 1;
+        }
+        print n;
+    }')
+    local line=$(printf "%*s" "$width" | tr ' ' '=')
+    printf "\033[${color}m%s\033[0m\n" "$line"
+    printf "\033[${color}m%s\033[0m\n" "$msg"
+    printf "\033[${color}m%s\033[0m\n" "$line"
+}
+
+# ==================== 前置检查 ====================
+# 目的：构建前确认构建机上这份 Dockerfile 是最新的。
+# 针对的是「改了但没同步」这类失败——现象是构建成功、镜像却缺能力，
+# 事后从日志里反推极难定位。
+# 项目稳定后可把本函数连同第 1 步调用一并删除。
+check_dockerfile() {
+    local failed=0
+    local item key desc
+
+    local required=(
+        "python3-setuptools|Python 3.12 移除了 stdlib distutils，缺它 make 直接失败"
+        "libnetpbm-dev|noble 上 libnetpbm10-dev 只是虚拟包，只有它带头文件"
+        "readlink|运行时依赖推导靠 readlink -f 规范化 usrmerge 路径，缺它清单为空"
+        "libgomp1|多阶段镜像不保留编译层依赖，必须显式声明 libgomp1"
+        "AS full|缺少 full 目标阶段"
+        "AS slim|缺少 slim 目标阶段"
+    )
+    for item in "${required[@]}"; do
+        key="${item%%|*}"
+        desc="${item#*|}"
+        if ! grep -qF -- "$key" "$DOCKERFILE"; then
+            echo "❌ $DOCKERFILE 缺少 [$key] —— $desc"
+            failed=1
+        fi
+    done
+
+    # 不变式：configure 的 --prefix 必须与 ENV RSFROOT 指向同一目录。
+    # 两者不一致时二进制装在一个地方、PATH 却指向另一个，
+    # 所有命令都 command not found（历史踩坑 P0-1）。
+    local prefix rsfroot
+    # 用 sed 而非 grep -o：sed 逐行处理，不可能跨行误匹配
+    prefix=$(sed -n 's/.*--prefix=\([^ \\]*\).*/\1/p' "$DOCKERFILE" | head -1)
+    rsfroot=$(sed -n 's/^ENV RSFROOT=\([^ ]*\).*/\1/p' "$DOCKERFILE" | head -1 | sed 's:/$::')
+    if [ -z "$prefix" ] || [ "$prefix" != "$rsfroot" ]; then
+        echo "❌ $DOCKERFILE 路径不一致："
+        echo "     configure --prefix = [$prefix]"
+        echo "     ENV RSFROOT        = [$rsfroot]"
+        echo "     二者必须相同，否则 PATH / PYTHONPATH 指向不存在的目录"
+        failed=1
+    fi
+
+    if [ "$failed" -ne 0 ]; then
+        echo "请先把最新的 $DOCKERFILE 同步到 $(pwd) 后再重试"
+        exit 1
+    fi
+    echo "✅ $DOCKERFILE 关键内容、目标阶段与路径不变式校验通过"
+}
+
+# 版本信息：日期做 tag（去掉横线），commit 做溯源。
+# 同一天 master 可能被推多次，所以标签不唯一，真正定位代码的是 commit，
+# 它会写进镜像的 org.ahay.src-commit 标签。
+print_version() {
+    local full short date subject version
+    full=$(git rev-parse HEAD) || exit 1
+    short=$(git rev-parse --short=12 HEAD) || exit 1
+    date=$(git log -1 --format=%cd --date=short) || exit 1
+    subject=$(git log -1 --format=%s) || exit 1
+    version=$(echo "$date" | tr -d '-')
+
+    RSF_COMMIT="$full"
+    RSF_SHORT="$short"
+    RSF_DATE="$date"
+    RSF_VERSION="$version"
+
+    echo "  分支    : $RSF_BRANCH"
+    echo "  commit  : $RSF_SHORT"
+    echo "  日期    : $RSF_DATE"
+    echo "  提交说明: $subject"
+    echo "  版本    : $RSF_VERSION"
+}
+
+# 在 GitHub Actions 中把结果写进 step output，供后续步骤引用。
+# 输出键名不能用横线，所以 slim_image 而非 slim-image。
+emit_outputs() {
+    [ -n "${GITHUB_OUTPUT:-}" ] || return 0
+    {
+        echo "commit=$RSF_COMMIT"
+        echo "short=$RSF_SHORT"
+        echo "date=$RSF_DATE"
+        echo "version=$RSF_VERSION"
+        for v in "${BUILT_VARIANTS[@]}"; do
+            echo "${v}_image=$(image_name "$v")"
+            echo "${v}_latest=madagascar-$v:latest"
+        done
+    } >> "$GITHUB_OUTPUT"
+}
+
+image_name() { echo "madagascar-$1:$RSF_VERSION"; }
+
+# ==================== 构建后自检 ====================
+# 这次会话里出现过「构建成功但镜像缺能力」：多阶段镜像没带 libgomp1，
+# 结果 2018 个程序里有 205 个一运行就崩，但 build 退出码是 0。
+# 所以把「能不能用」变成构建的验收条件。
+smoke_test() {
+    local image="$1"
+    echo "--- 自检 $image ---"
+    docker run --rm "$image" bash -c '
+        n=0; bad=0
+        for f in /root/RSFAPP/bin/*; do
+            ldd "$f" 2>/dev/null | grep -q "not found" && bad=$((bad+1))
+            n=$((n+1))
+        done
+        echo "  程序 $n 个, 损坏 $bad 个"
+        [ "$bad" -eq 0 ] || { echo "  ❌ 有程序缺失运行时依赖"; exit 1; }
+
+        sfspike n1=100 k1=20 > /tmp/x.rsf \
+            && sfin /tmp/x.rsf > /dev/null \
+            && echo "  ✅ sfin 可用" \
+            || { echo "  ❌ sfin 不可用"; exit 1; }
+
+        python3 -c "import numpy,sys; print(\"  ✅ numpy\", numpy.__version__)" \
+            || { echo "  ❌ numpy 不可用"; exit 1; }
+    '
+}
+# =================================================
+
+# ---------- 1. 校验 Dockerfile ----------
+print_msg "1. 校验 $DOCKERFILE" "32"
+check_dockerfile
+
+# ---------- 2. 准备源码 ----------
+print_msg "2. 同步源码" "32"
+if [ -n "${RSF_COMMIT_PIN:-}" ]; then
+    # CI 模式：锁定指定 commit，保证构建内容与决策时一致
+    echo "🔒 锁定 commit: $RSF_COMMIT_PIN"
+    if [ ! -d "$SOURCE_DIR" ]; then
+        git clone --depth=1 --branch "$RSF_BRANCH" "$RSF_REPO" RSFSRC || {
+            echo "❌ git clone 失败"; exit 1;
+        }
+    fi
+    cd "$SOURCE_DIR" || exit 1
+    git fetch --depth=1 origin "$RSF_COMMIT_PIN" || {
+        echo "❌ fetch 指定的 commit 失败：$RSF_COMMIT_PIN"; exit 1;
+    }
+    git checkout -q "$RSF_COMMIT_PIN" || {
+        echo "❌ checkout 失败"; exit 1;
+    }
+    actual=$(git rev-parse HEAD)
+    if [ "$actual" != "$RSF_COMMIT_PIN" ]; then
+        echo "❌ commit 校验失败：期望 $RSF_COMMIT_PIN，实际 $actual"; exit 1
+    fi
+else
+    # 本地模式：始终对齐 master 最新，失败即中止
+    echo "🔄 跟随 origin/$RSF_BRANCH"
+    if [ ! -d "$SOURCE_DIR" ]; then
+        echo "🆕 未找到源码，执行 git clone..."
+        git clone --depth=1 --branch "$RSF_BRANCH" "$RSF_REPO" RSFSRC || {
+            echo "❌ git clone 失败"; exit 1;
+        }
+    fi
+    cd "$SOURCE_DIR" || exit 1
+    git fetch --depth=1 origin "$RSF_BRANCH" || {
+        echo "❌ git fetch 失败，已中止（不会用旧代码继续构建）"; exit 1;
+    }
+    git reset --hard "origin/$RSF_BRANCH" || {
+        echo "❌ git reset --hard 失败，已中止"; exit 1;
+    }
+fi
+
+echo "🔄 读取版本信息"
+print_version
+cd "$DOCKER_BUILD_DIR" || exit 1
+
+# ---------- 3. 逐个构建目标 ----------
+BUILT_IMAGES=()
+BUILT_VARIANTS=()
+FAILED_VARIANTS=()
+
+for variant in "${VARIANTS[@]}"; do
+    img="$(image_name "$variant")"
+    print_msg "3. 构建 $variant -> $img" "32"
+
+    docker build \
+        "${DOCKER_BUILD_ARGS[@]}" \
+        --target "$variant" \
+        --build-arg RSF_COMMIT="$RSF_COMMIT" \
+        --build-arg RSF_DATE="$RSF_DATE" \
+        -f "$DOCKERFILE" \
+        -t "$img" \
+        -t "madagascar-$variant:latest" \
+        .
+
+    if [ $? -ne 0 ]; then
+        FAILED_VARIANTS+=("$variant")
+        continue
+    fi
+
+    # ---------- 4. 构建后自检 ----------
+    if [ "${SKIP_SMOKE:-0}" = "1" ]; then
+        echo "⏭  跳过自检（SKIP_SMOKE=1）"
+    else
+        if smoke_test "$img"; then
+            echo "✅ 自检通过"
+        else
+            echo "❌ 自检失败：$img 构建出来但不可用"
+            FAILED_VARIANTS+=("$variant")
+            continue
+        fi
+    fi
+
+    BUILT_IMAGES+=("$img")
+    BUILT_VARIANTS+=("$variant")
+done
+
+# ---------- 5. 汇总 ----------
+print_msg "5. 构建结果" "32"
+for img in "${BUILT_IMAGES[@]}"; do
+    size=$(docker image inspect "$img" --format '{{.Size}}' 2>/dev/null \
+           | awk '{printf "%.0f", $1/1024/1024}')
+    echo "✅ $img  (~${size} MB)"
+done
+for v in "${FAILED_VARIANTS[@]}"; do
+    echo "❌ $v 构建或自检失败"
+done
+
+emit_outputs
+
+if [ ${#FAILED_VARIANTS[@]} -gt 0 ]; then
+    print_msg "❌ 有目标未通过" "31"
+    exit 1
+fi
+
+print_msg "✅ 全部目标构建并通过自检" "32"
+echo
+echo "溯源："
+for img in "${BUILT_IMAGES[@]}"; do
+    echo "  docker inspect --format '{{index .Config.Labels \"org.ahay.src-commit\"}}' $img"
+done
