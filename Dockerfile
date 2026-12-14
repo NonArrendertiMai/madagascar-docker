@@ -72,6 +72,11 @@ RUN mkdir -p /runtime && \
 
 RUN mkdir -p /root/RSFDATA /root/RSFRUN
 
+# GPL v2 要求分发二进制时附带许可证条文。放在安装目录里，
+# 这样 slim 的 COPY --from=builder /root/RSFAPP 会把它一起带过去；
+# slim 内没有源码树，这份 COPYING.txt 就是镜像内唯一的许可依据。
+COPY COPYING.txt /root/RSFAPP/share/doc/madagascar/COPYING.txt
+
 # 溯源：由 build 脚本通过 --build-arg 注入。
 # 镜像 tag 里只带 7 位短 SHA，这里写完整的 40 位，作为唯一依据。
 ARG RSF_COMMIT=unknown

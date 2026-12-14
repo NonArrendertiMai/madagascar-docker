@@ -37,7 +37,7 @@ gunzip -c madagascar-slim-20261210-0e2229d.tar.gz | docker load
 
 # 3. 验证
 docker images | grep madagascar
-docker run --rm madagascar-slim:latest sfin
+docker run --rm madagascar-slim:latest bash -c 'sfspike n1=10 | sfin'
 ```
 
 **如果目标机器不能上网，这是唯一可行的分发方式。** 需要提前把 `.tar.gz` 拷过去。
@@ -78,10 +78,10 @@ docker run --rm madagascar-slim:latest sfin
 
 ```bash
 docker inspect --format '{{index .Config.Labels "org.ahay.src-commit"}}' madagascar-slim:latest
-# → 49c53b26f1a9c3b56530bc1d6cdc80a4b17006f5
+# → 0e2229d7894e9d1340755b1d397def04cef338aa
 
 docker inspect --format '{{index .Config.Labels "org.ahay.src-date"}}' madagascar-slim:latest
-# → 2026-10-01
+# → 2026-12-10
 ```
 
 版本号由**提交日期 + 上游短 SHA** 组成（如 `20261210-0e2229d`）：
@@ -101,7 +101,7 @@ docker inspect --format '{{index .Config.Labels "org.ahay.src-date"}}' madagasca
 | X11 / `sfpen` / `scons view` | ✅ | X11 图形显示 |
 | `scons` + `rsf.proj` | ✅ | 端到端验证通过 |
 | numpy | ✅ 1.26.4 | 可用 `fft1()` 等元编程 |
-| Python 3.12 + SWIG | ✅ | 完整 Python API |
+| Python 3.12 + SWIG | ✅ | SWIG 扩展随构建安装；自检覆盖 `rsf.proj`（见「未验证」中关于 `m8r` 的说明） |
 | Madagascar FFT | ✅ | `sffft` `sffft1` `sffft2` `sffft3` `sffft3d` `sffftwave1/2/3` `sffftxcor` `sffftexpa` 等 48 个 |
 | FFTW 加速 | ✅ | `FFTW='fftw3f'` `FFTWOMP='fftw3f_threads'` —— 多线程 FFTW 后端 |
 | TIFF / JPEG / PPM 输出 | ✅ | |
@@ -193,13 +193,16 @@ system/seismic    地震处理程序
 每次构建后自动执行，不通过则构建失败：
 
 ```
---- 自检 madagascar-slim:20261001 ---
-  程序 2018 个, 损坏 0 个
+--- 自检 madagascar-slim:20261210-0e2229d ---
+  程序 2023 个, 损坏 0 个
   ✅ sfin 可用
+  ✅ mpirun 可用
   ✅ numpy 1.26.4
+  ✅ rsf.proj 可用
 ```
 
-自检内容：扫描全部 2018 个二进制的动态链接、实跑 `sfin`、导入 `numpy`。
+自检内容：扫描全部 2023 个二进制的动态链接、实跑 `sfin`、检查 `mpirun`、
+导入 `numpy` 与 `rsf.proj`，并核对镜像的 `org.ahay.src-commit` 标签与本次构建的 commit 一致。
 
 **为什么必须自动做**——见「设计决策」第 2 条：曾经发生过 `docker build` 退出码为 0、
 但镜像里 205 个程序一运行就崩的情况。没有自检，这种失败会直接变成一个发布出去的坏镜像。
@@ -219,6 +222,9 @@ system/seismic    地震处理程序
 
 脚本会读取最近一个 Release 的说明，从里面提取上一版的 commit，与当前 master 对比。
 相同则跳过，省下一次约 13 分钟的编译和相应的磁盘峰值。
+只有 tag 形如 `日期-短SHA` 的 Release 参与比较——手工创建的 Release 不会影响判断。
+若说明里的 commit 行被删掉或改坏，还会退回用 tag 判断（tag 就是 `日期-短SHA`，
+与本次算出的版本号逐字相同即视为同一提交），不会因为一段文字失修就每周白跑一次。
 
 ### 强制重建（`force` 输入）
 
@@ -565,6 +571,10 @@ slim  =  FROM ubuntu + 推导清单 + COPY RSFAPP
 
 诚实起见，以下内容**尚未实测**：
 
+- **Python 的 `m8r` / SWIG 扩展未纳入自检**。构建时装了 `swig`，理论上
+  `python3 -c "import m8r, c_m8r"` 可用，但自检目前只验证 `rsf.proj`（SCons 框架）。
+  `m8r` 在 `c_m8r` 导入失败时会**静默退回纯 Python 实现**，所以"没报错"不等于 SWIG 可用。
+  建议在镜像里手动确认一次，确认后再把 `import c_m8r` 加进 `build.sh` 的自检。
 - **SuiteSparse 程序未逐一验证**。configure 检测到 `SuiteSparse` 可用，
   但没有确认哪些稀疏求解程序真正安装并可运行。
 - **BLAS / LAPACK 具体启用了哪些程序未确认**。两者均检测通过，
@@ -601,6 +611,7 @@ slim  =  FROM ubuntu + 推导清单 + COPY RSFAPP
 | `Dockerfile` | 三阶段多目标，构建 full 与 slim |
 | `build.sh` | 统一构建脚本，含断言与自检 |
 | `.dockerignore` | 排除 `.git`（含 `RSFSRC/.git`）与构建产物 |
+| `.gitignore` / `.gitattributes` | 源码与产物不入库；强制 LF（Windows 上防 `build.sh` 变成 CRLF） |
 | `.github/workflows/build.yml` | 定时/手动构建，按需触发，发 Release |
 | `COPYING.txt` | 上游许可证原文（GPL v2），逐字复制 |
 
@@ -622,6 +633,8 @@ slim  =  FROM ubuntu + 推导清单 + COPY RSFAPP
 - 本仓库贡献的构建脚本、Dockerfile 与文档本身也不设额外限制，随上游一并按 GPL v2 分发。
 
 `COPYING.txt` 是从上游仓库逐字复制的，未做任何改动，便于核对。
+两个镜像内也各带一份：`/root/RSFAPP/share/doc/madagascar/COPYING.txt`
+（slim 内没有源码树，这是镜像里唯一的许可条文）。
 
 ---
 

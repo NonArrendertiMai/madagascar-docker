@@ -125,24 +125,33 @@ jobs:
           echo "Checking previous release"
           echo "========================================"
 
-          RELEASE_JSON=$(gh release list \
+          # 只认本项目命名规则的 tag（YYYYMMDD-<7 位 SHA>）。
+          # 手工创建的 release 不参与"上游有没有更新"的判断：否则它一旦成为
+          # 最新的 release，按需构建就会永远判定为 UPDATED，每周白跑一次。
+          RELEASE_TAGS=$(gh release list \
             --repo "$GH_REPO" \
-            --limit 1 \
-            --json tagName,name)
+            --limit 50 \
+            --json tagName \
+            --jq '.[].tagName')
 
-          echo "Release information:"
-          echo "$RELEASE_JSON"
+          echo "Release tags:"
+          echo "${RELEASE_TAGS:-<none>}"
 
-          if [ "$RELEASE_JSON" = "[]" ]; then
+          TAG=$(printf '%s\n' "$RELEASE_TAGS" \
+            | grep -E '^[0-9]{8}-[0-9a-f]{7}$' \
+            | head -n 1 \
+            || true)
+
+          if [ -z "$TAG" ]; then
             echo "first_build=true" >> "$GITHUB_OUTPUT"
             echo "previous_commit=" >> "$GITHUB_OUTPUT"
             echo
-            echo "No previous release found. This will be the first build."
+            echo "No previous Madagascar release found. This will be the first build."
             exit 0
           fi
 
-          TAG=$(echo "$RELEASE_JSON" | jq -r '.[0].tagName')
           echo "Previous release tag: $TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
           RELEASE_BODY=$(gh release view "$TAG" \
             --repo "$GH_REPO" \
@@ -153,6 +162,7 @@ jobs:
             | grep -i "Madagascar upstream commit:" \
             | head -n 1 \
             | sed 's/.*:[[:space:]]*//' \
+            | tr -d '\r' \
             || true)
 
           echo
@@ -169,7 +179,9 @@ jobs:
         shell: bash
         env:
           CURRENT_COMMIT: ${{ steps.madagascar.outputs.commit }}
+          CURRENT_VERSION: ${{ steps.madagascar.outputs.version }}
           PREVIOUS_COMMIT: ${{ steps.previous.outputs.previous_commit }}
+          PREVIOUS_TAG: ${{ steps.previous.outputs.tag }}
           FIRST_BUILD: ${{ steps.previous.outputs.first_build }}
           # 定时触发时 inputs 上下文为空，展开后是空字符串，不等于 "true"
           FORCE: ${{ inputs.force }}
@@ -182,14 +194,21 @@ jobs:
 
           # 强制重建优先：改了 Dockerfile / build.sh 但上游没动时必须走这条，
           # 否则按需构建会永远跳过，新镜像永远发不出去。
-          if [ "$FORCE" = "true" ]; then
+          # 变量一律用 ${X:-}：CI 会把输出写成空字符串，本地复现时则可能是未定义，
+          # 在 set -u 下后者会直接报错。
+          if [ "${FORCE:-}" = "true" ]; then
             echo "FORCE -> 忽略上游状态，强制重建"
             echo "build=true" >> "$GITHUB_OUTPUT"
-          elif [ "$FIRST_BUILD" = "true" ]; then
+          elif [ "${FIRST_BUILD:-}" = "true" ]; then
             echo "FIRST BUILD -> build required"
             echo "build=true" >> "$GITHUB_OUTPUT"
-          elif [ "$CURRENT_COMMIT" = "$PREVIOUS_COMMIT" ]; then
+          elif [ -n "${CURRENT_COMMIT:-}" ] && [ "${CURRENT_COMMIT}" = "${PREVIOUS_COMMIT:-}" ]; then
             echo "NO UPDATE -> Madagascar master unchanged, skip"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          elif [ -n "${PREVIOUS_TAG:-}" ] && [ "${PREVIOUS_TAG}" = "${CURRENT_VERSION:-}" ]; then
+            # 兜底：release 说明被手工改过、取不到 commit 时，用 tag 判断。
+            # tag 就是 日期-短SHA，与本次算出的 version 逐字相同即同一个上游提交。
+            echo "NO UPDATE (tag ${PREVIOUS_TAG} == ${CURRENT_VERSION}) -> skip"
             echo "build=false" >> "$GITHUB_OUTPUT"
           else
             echo "UPDATED -> Madagascar master changed, build required"

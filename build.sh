@@ -119,10 +119,12 @@ check_dockerfile() {
 # 对应的上游提交。完整的 40 位 SHA 仍写进 org.ahay.src-commit 标签。
 print_version() {
     local full short date subject version
-    full=$(git rev-parse HEAD) || exit 1
-    short=$(git rev-parse --short=12 HEAD) || exit 1
-    date=$(git log -1 --format=%cd --date=short) || exit 1
-    subject=$(git log -1 --format=%s) || exit 1
+    # 显式 -C 指定源码目录：不依赖"调用时正好在 RSFSRC 里"这种隐式前提。
+    # 依赖 cwd 的话，在仓库根目录误调一次就会静默用错 commit 生成版本号。
+    full=$(git -C "$SOURCE_DIR" rev-parse HEAD) || exit 1
+    short=$(git -C "$SOURCE_DIR" rev-parse --short=12 HEAD) || exit 1
+    date=$(git -C "$SOURCE_DIR" log -1 --format=%cd --date=short) || exit 1
+    subject=$(git -C "$SOURCE_DIR" log -1 --format=%s) || exit 1
     version="${date//-/}-${short:0:7}"
 
     RSF_COMMIT="$full"
@@ -211,6 +213,17 @@ smoke_test() {
 # =================================================
 
 # ---------- 1. 校验 Dockerfile ----------
+# 先确认工具在，否则后面会以"两个目标都失败"的形式结束，
+# 真正的根因（docker 守护进程没起 / git 未安装）埋在几十行输出里。
+for bin in git docker; do
+    command -v "$bin" >/dev/null 2>&1 || {
+        echo "❌ 缺少命令: $bin"; exit 1;
+    }
+done
+docker version >/dev/null 2>&1 || {
+    echo "❌ docker 不可用：守护进程未运行，或当前用户无权限访问 socket"; exit 1;
+}
+
 print_msg "1. 校验 $DOCKERFILE" "32"
 check_dockerfile
 
@@ -248,9 +261,18 @@ else
     git fetch --depth=1 origin "$RSF_BRANCH" || {
         echo "❌ git fetch 失败，已中止（不会用旧代码继续构建）"; exit 1;
     }
-    git reset --hard "origin/$RSF_BRANCH" || {
+    # 用 FETCH_HEAD 而不是 origin/$RSF_BRANCH：后者依赖 remote-tracking ref
+    # 是否被这次 fetch 更新（仓库配置不同则可能停留在旧位置），
+    # 那样会"静默用旧代码构建"，正是要避免的情况。
+    git reset --hard FETCH_HEAD || {
         echo "❌ git reset --hard 失败，已中止"; exit 1;
     }
+    # 再核对一次：reset 之后 HEAD 必须就是刚才 fetch 到的那个提交
+    fetched=$(git rev-parse FETCH_HEAD)
+    head=$(git rev-parse HEAD)
+    if [ "$fetched" != "$head" ]; then
+        echo "❌ 源码对齐失败：FETCH_HEAD=$fetched，HEAD=$head"; exit 1
+    fi
     # 清掉上一次构建留下的 .o、以及任何未跟踪的临时文件：
     # 否则本地连续构建时，旧产物会让"这次到底编了什么"变得不可知。
     git clean -xdfq || {
@@ -259,8 +281,9 @@ else
 fi
 
 echo "🔄 读取版本信息"
-print_version
+# 先回到构建根目录再读版本：print_version 用 git -C 指定源码目录，不依赖 cwd
 cd "$DOCKER_BUILD_DIR" || exit 1
+print_version
 
 # ---------- 3. 逐个构建目标 ----------
 BUILT_IMAGES=()
@@ -282,6 +305,7 @@ for variant in "${VARIANTS[@]}"; do
         .
 
     if [ $? -ne 0 ]; then
+        echo "  ❌ docker build 失败：$variant"
         FAILED_VARIANTS+=("$variant")
         continue
     fi

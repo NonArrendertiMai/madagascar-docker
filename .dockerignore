@@ -7,3 +7,7 @@
 README.md
 *.tar.gz
 *.sha256
+
+# 本地文档与 CI 中间产物：与镜像无关，不必进构建上下文
+*.docx
+release-notes.md
