@@ -60,7 +60,8 @@ jobs:
 
           COMMIT_SHA=$(git rev-parse FETCH_HEAD)
           COMMIT_DATE=$(git show -s --format=%cd --date=short "$COMMIT_SHA")
-          VERSION=$(echo "$COMMIT_DATE" | tr -d '-')
+          # 版本号 = 日期（去横线）+ 上游短 SHA，避免同一天多次提交撞名
+          VERSION="$(echo "$COMMIT_DATE" | tr -d '-')-${COMMIT_SHA:0:7}"
 
           echo
           echo "Madagascar information:"
@@ -283,8 +284,9 @@ jobs:
           注意：4.x 起已无 \`sfftw\` 命令，请用 \`sffft\`（SConstruct 中写 \`fft\`）。
           EOF
 
-          # tag 只有日期，同一天上游多次提交、或重跑都会撞名；
-          # 所以先判断 release 是否已存在：存在就覆盖资产并更新说明，不存在才创建。
+          # tag 形如 20261210-0e2229d：上游换了提交就是新 tag，不会撞名。
+          # 但强制重建同一个提交（改 Dockerfile 后重发）仍会撞名，
+          # 所以这里保留覆盖逻辑：存在就替换资产并更新说明，不存在才创建。
           if gh release view "${VERSION}" --repo "$GH_REPO" >/dev/null 2>&1; then
             echo "Release ${VERSION} 已存在，覆盖资产并更新说明"
             gh release upload "${VERSION}" \

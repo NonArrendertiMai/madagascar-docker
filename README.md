@@ -4,7 +4,8 @@
 提供两种变体：**full**（含源码树与编译工具链，可改可重编）和 **slim**（仅运行时，约 383 MB）。
 
 镜像由 GitHub Actions 从 [ahay/src](https://github.com/ahay/src) 的 master 分支自动构建，
-以**源码提交日期**作为版本号，并以 **GitHub Release 资产**方式分发（无需容器 registry）。
+以**提交日期 + 上游短 SHA** 作为版本号（形如 `20261210-0e2229d`），
+并以 **GitHub Release 资产**方式分发（无需容器 registry）。
 
 ---
 
@@ -27,11 +28,12 @@
 ### 方式一：从 GitHub Release 导入（离线可用）
 
 ```bash
-# 1. 下载 madagascar-slim-YYYYMMDD.tar.gz（及其 .sha256）
-sha256sum -c madagascar-slim-YYYYMMDD.tar.gz.sha256
+# 1. 下载 madagascar-slim-<日期>-<短SHA>.tar.gz（及其 .sha256）
+#    例如 madagascar-slim-20261210-0e2229d.tar.gz
+sha256sum -c madagascar-slim-20261210-0e2229d.tar.gz.sha256
 
 # 2. 导入镜像
-gunzip -c madagascar-slim-YYYYMMDD.tar.gz | docker load
+gunzip -c madagascar-slim-20261210-0e2229d.tar.gz | docker load
 
 # 3. 验证
 docker images | grep madagascar
@@ -50,7 +52,7 @@ docker run --rm madagascar-slim:latest sfin
 
 | | full | slim |
 |---|---|---|
-| 镜像 | `madagascar-full:YYYYMMDD`<br>`madagascar-full:latest` | `madagascar-slim:YYYYMMDD`<br>`madagascar-slim:latest` |
+| 镜像 | `madagascar-full:YYYYMMDD-<短SHA>`<br>`madagascar-full:latest` | `madagascar-slim:YYYYMMDD-<短SHA>`<br>`madagascar-slim:latest` |
 | 体积 | ~993 MB | ~383 MB |
 | 源码树 | ✅ `/root/RSFSRC` | ❌ 不含 |
 | 编译工具链 | ✅ gcc / gfortran / make / scons / swig | ❌ |
@@ -81,7 +83,9 @@ docker inspect --format '{{index .Config.Labels "org.ahay.src-date"}}' madagasca
 # → 2026-10-01
 ```
 
-版本号是**日期**而非唯一标识——同一天 master 可能被推多次。真正定位代码的是 commit。
+版本号由**提交日期 + 上游短 SHA** 组成（如 `20261210-0e2229d`）：
+日期部分便于排序和人读，短 SHA 保证唯一——同一天 master 被推多次也不会撞名。
+完整的 40 位 commit 仍写在这两个 LABEL 和 Release 说明里，是最终依据。
 
 ---
 
@@ -213,18 +217,21 @@ system/seismic    地震处理程序
 定时任务每周跑，但 **master 没更新就跳过构建**：
 
 脚本会读取最近一个 Release 的说明，从里面提取上一版的 commit，与当前 master 对比。
-相同则跳过，省下约 40 分钟编译时间和 1.4 GB 磁盘。
+相同则跳过，省下一次约 13 分钟的编译和相应的磁盘峰值。
 
 ### Release 资产
 
-构建成功后创建 GitHub Release，tag 为 `YYYYMMDD`，附带：
+构建成功后创建 GitHub Release，tag 为 `YYYYMMDD-<短SHA>`（如 `20261210-0e2229d`），附带：
 
 | 文件 | 说明 |
 |---|---|
-| `madagascar-full-YYYYMMDD.tar.gz` | 含版本 tag 与 `latest` tag |
-| `madagascar-full-YYYYMMDD.tar.gz.sha256` | 校验文件 |
-| `madagascar-slim-YYYYMMDD.tar.gz` | |
-| `madagascar-slim-YYYYMMDD.tar.gz.sha256` | |
+| `madagascar-full-YYYYMMDD-<短SHA>.tar.gz` | 含版本 tag 与 `latest` tag |
+| `madagascar-full-YYYYMMDD-<短SHA>.tar.gz.sha256` | 校验文件 |
+| `madagascar-slim-YYYYMMDD-<短SHA>.tar.gz` | |
+| `madagascar-slim-YYYYMMDD-<短SHA>.tar.gz.sha256` | |
+
+强制重建同一个上游提交（例如改了 Dockerfile）时会复用同名 tag，
+此时资产被就地覆盖，不会产生第二个 Release。
 
 ### CI 上的关键设计
 

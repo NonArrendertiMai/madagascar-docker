@@ -106,16 +106,16 @@ check_dockerfile() {
     echo "✅ $DOCKERFILE 关键内容、目标阶段与路径不变式校验通过"
 }
 
-# 版本信息：日期做 tag（去掉横线），commit 做溯源。
-# 同一天 master 可能被推多次，所以标签不唯一，真正定位代码的是 commit，
-# 它会写进镜像的 org.ahay.src-commit 标签。
+# 版本号 = 提交日期（去横线） + 上游短 SHA（7 位），例如 20261210-0e2229d。
+# 只用日期会在同一天多次提交、或强制重建时撞名；带上 SHA 后既唯一又能一眼看出
+# 对应的上游提交。完整的 40 位 SHA 仍写进 org.ahay.src-commit 标签。
 print_version() {
     local full short date subject version
     full=$(git rev-parse HEAD) || exit 1
     short=$(git rev-parse --short=12 HEAD) || exit 1
     date=$(git log -1 --format=%cd --date=short) || exit 1
     subject=$(git log -1 --format=%s) || exit 1
-    version=$(echo "$date" | tr -d '-')
+    version="${date//-/}-${short:0:7}"
 
     RSF_COMMIT="$full"
     RSF_SHORT="$short"
