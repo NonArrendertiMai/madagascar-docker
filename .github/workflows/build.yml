@@ -48,6 +48,17 @@ jobs:
           set -uo pipefail
           echo "before:"
           df -h /
+
+          # 删 30 GB 文件本身要几分钟。盘够大时不值得每周都付这个时间：
+          # 本轮实测 runner 是 145 GB 盘、开机就有 91 GB 可用。
+          avail=$(df --output=avail -BG / | tail -1 | tr -dc '0-9')
+          avail=${avail:-0}
+          if [ "$avail" -ge 20 ]; then
+            echo "可用 ${avail} GB（≥ 20 GB），跳过清理"
+            exit 0
+          fi
+
+          echo "可用仅 ${avail} GB，清理用不到的预装 SDK"
           sudo rm -rf \
             /usr/local/lib/android \
             /usr/share/dotnet \

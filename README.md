@@ -1,7 +1,7 @@
 # Madagascar Docker
 
 把 [Madagascar](https://ahay.org/)（地震/信号处理软件，简称 RSF）打包成 Docker 镜像，
-提供两种变体：**full**（含源码树与编译工具链，可改可重编）和 **slim**（仅运行时，下载约 372 MB）。
+提供两种变体：**full**（含源码树与编译工具链，可改可重编）和 **slim**（仅运行时，下载约 375 MB）。
 
 镜像由 GitHub Actions 从 [ahay/src](https://github.com/ahay/src) 的 master 分支自动构建，
 以**提交日期 + 上游短 SHA** 作为版本号（形如 `20261210-0e2229d`），
@@ -53,7 +53,7 @@ docker run --rm madagascar-slim:latest sfin
 | | full | slim |
 |---|---|---|
 | 镜像 | `madagascar-full:YYYYMMDD-<短SHA>`<br>`madagascar-full:latest` | `madagascar-slim:YYYYMMDD-<短SHA>`<br>`madagascar-slim:latest` |
-| 体积（tar.gz） | 986 MB | 372 MB |
+| 体积（tar.gz） | 986 MB | 375 MB |
 | 源码树 | ✅ `/root/RSFSRC` | ❌ 不含 |
 | 编译器与 SWIG | ✅ gcc / gfortran / make / swig | ❌ |
 | scons | ✅ | ✅ 跑 SConstruct 流程必需 |
@@ -257,12 +257,13 @@ system/seismic    地震处理程序
 
 **并发串行化**。`concurrency` 组保证定时任务与手动触发不会同时跑，避免抢磁盘和 release tag。
 
-**磁盘回收**。两步：构建前先删掉 runner 上预装但用不到的 SDK
-（Android / dotnet / ghc / CodeQL / Swift，通常能腾出 10 GB 以上），
-导出前再 `docker builder prune -af` 清掉构建缓存（已打 tag 的镜像不受影响）。
-导出前后都打印 `df -h`。runner 的 `/` 开机只剩约 14 GB，而 builder 缓存 + 两个镜像
-+ 两个 tar.gz 的峰值就贴在这个数上——磁盘耗尽的典型表现是"编译成功后导出失败"，
-是代价最高的那种失败。
+**磁盘预检**。构建前先看 `df`：可用空间不足 20 GB 时才删 runner 上预装但用不到的
+SDK（Android / dotnet / ghc / CodeQL / Swift）。实测在 145 GB 盘上清理前就有 91 GB 可用，
+删完到 120 GB——但删 30 GB 文件本身要几分钟，所以盘够大时直接跳过，
+只在真正吃紧时才付这个时间。导出前再 `docker builder prune -af` 清构建缓存
+（已打 tag 的镜像不受影响），导出前后都打印 `df -h`。
+
+磁盘耗尽的典型表现是"编译成功后导出失败"，是代价最高的那种失败，所以这两道都要留。
 
 **旧 release 自动清理**。发布成功后只保留最近 4 个 release，更早的连同 tag 一起删除。
 判断只对形如 `YYYYMMDD-<7 位 SHA>` 的 tag 生效，不会误伤手工创建的 release；
