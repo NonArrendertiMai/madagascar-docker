@@ -227,6 +227,18 @@ jobs:
           export_images full "$FULL" "$FULL_LATEST"
           export_images slim "$SLIM" "$SLIM_LATEST"
 
+          # 产物完整性：gzip 能否解开、sha256 是否自洽、大小量级是否正常。
+          # 任一项不过，用户拿到的就是坏包——比构建失败更难被发现。
+          echo
+          for name in full slim; do
+            f="madagascar-${name}-${VERSION}.tar.gz"
+            gunzip -t "$f"
+            sha256sum -c "$f.sha256"
+            mb=$(( $(stat -c%s "$f") / 1024 / 1024 ))
+            [ "$mb" -ge 100 ] || { echo "❌ $f 只有 ${mb} MB，明显异常"; exit 1; }
+            echo "✅ $f  ${mb} MB"
+          done
+
           echo
           df -h / | tail -1
 

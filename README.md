@@ -220,6 +220,18 @@ system/seismic    地震处理程序
 脚本会读取最近一个 Release 的说明，从里面提取上一版的 commit，与当前 master 对比。
 相同则跳过，省下一次约 13 分钟的编译和相应的磁盘峰值。
 
+### 强制重建（`force` 输入）
+
+手动触发时勾选 `force`，跳过上面的比对，无条件重建。
+
+**什么时候必须勾**：
+
+- 改了 `Dockerfile` 或 `build.sh`，但上游 master 没动 —— 按需构建只看上游 commit，
+  这种情况会判定 `NO UPDATE` 直接跳过，改动作废；
+- 想把某个上游提交重新打包（补资产、修文案）。
+
+不勾时看到 `NO UPDATE -> skip` 是常态，不是故障。
+
 ### Release 资产
 
 构建成功后创建 GitHub Release，tag 为 `YYYYMMDD-<短SHA>`（如 `20261210-0e2229d`），附带：
@@ -579,8 +591,26 @@ slim  =  FROM ubuntu + 推导清单 + COPY RSFAPP
 | `build.sh` | 统一构建脚本，含断言与自检 |
 | `.dockerignore` | 排除 `.git`（含 `RSFSRC/.git`）与构建产物 |
 | `.github/workflows/build.yml` | 定时/手动构建，按需触发，发 Release |
+| `COPYING.txt` | 上游许可证原文（GPL v2），逐字复制 |
 
 旧的 `Dockerfile.full` / `Dockerfile.slim` / `fullbuild.sh` / `slimbuild.sh` 已合并删除。
+
+---
+
+## 许可
+
+打出来的镜像里是 [Madagascar](https://github.com/ahay/src) 的二进制，
+而 Madagascar 以 **GNU GPL v2** 发布，完整条文见本仓库的 [`COPYING.txt`](COPYING.txt)。
+
+因此：
+
+- **镜像可以自由使用、修改、再分发**，但再分发时须同样遵循 GPL v2；
+- **对应源码**即 Release 说明里记录的那个上游 commit
+  （`https://github.com/ahay/src/tree/<commit>`），镜像的
+  `org.ahay.src-commit` 标签与之对应；
+- 本仓库贡献的构建脚本、Dockerfile 与文档本身也不设额外限制，随上游一并按 GPL v2 分发。
+
+`COPYING.txt` 是从上游仓库逐字复制的，未做任何改动，便于核对。
 
 ---
 

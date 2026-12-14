@@ -28,7 +28,9 @@ ENV DEBIAN_FRONTEND=noninteractive
 # 而 build/api/python/SConstruct 仍 import distutils.sysconfig。
 # 靠 python3-pip 间接带入 setuptools 不可靠，slim 就没有 pip。
 # 这里的 apt 列表同时也是 full 镜像的运行时列表（full 继承本阶段）。
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# apt 默认不重试：源抖动一次，整步失败，前面几十行全白做。给个重试。
+RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/80-retries \
+    && apt-get update && apt-get install -y --no-install-recommends \
     build-essential gcc gfortran make cmake scons swig \
     libx11-dev libxt-dev libxext-dev libxaw7-dev \
     libpng-dev libjpeg-dev libtiff-dev \
@@ -47,8 +49,11 @@ WORKDIR /root/RSFSRC
 # 编译安装
 # .o 清理必须放在这条 RUN 内部：跨层删除不会释放前一层的磁盘占用，
 # 只有在同一层内生成又删除，该层才不会记录这些文件。
-RUN ./configure --prefix=/root/RSFAPP \
-    && make -j$(nproc) \
+# 并行度上限 8：CI runner 4 核无所谓，但本地几十核的机器上
+# 无上限的 make 会把内存打爆（gfortran 单进程峰值可达数百 MB）。
+RUN JOBS=$(nproc); [ "$JOBS" -gt 8 ] && JOBS=8; \
+    ./configure --prefix=/root/RSFAPP \
+    && make -j"$JOBS" \
     && make install \
     && find /root/RSFSRC -name "*.o" -delete
 
@@ -120,7 +125,8 @@ LABEL org.ahay.src-commit="${RSF_COMMIT}" \
 # python3-pip / python3-setuptools 不装：只在编译期需要（builder 已装），
 # 运行时 import rsf.proj 用不到，缺了它们 slim 反而少几十 MB。
 COPY --from=builder /runtime/pkgs.txt /runtime/pkgs.txt
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/80-retries \
+    && apt-get update && apt-get install -y --no-install-recommends \
     $(cat /runtime/pkgs.txt) \
     libgomp1 \
     libx11-6 libxt6 libxext6 libxaw7 \

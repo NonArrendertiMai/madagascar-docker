@@ -38,6 +38,14 @@ if [ $# -gt 0 ]; then
 else
     VARIANTS=("${ALL_VARIANTS[@]}")
 fi
+
+# 拼错目标名时不报错的话，循环会一次也不跑，然后"成功"退出
+for _v in "${VARIANTS[@]}"; do
+    case " ${ALL_VARIANTS[*]} " in
+        *" $_v "*) ;;
+        *) echo "❌ 未知目标: $_v（可选: ${ALL_VARIANTS[*]}）"; exit 1 ;;
+    esac
+done
 # =================================================
 
 print_msg() {
@@ -147,6 +155,19 @@ emit_outputs() {
 
 image_name() { echo "madagascar-$1:$RSF_VERSION"; }
 
+# 溯源标签断言：镜像里记的 commit 必须就是本次决策的 commit。
+# 这是"构建的和检查的不是同一份代码"的最后一道闸——只靠 build 日志看不出来。
+assert_label() {
+    local image="$1" got
+    got=$(docker image inspect "$image" \
+          --format '{{index .Config.Labels "org.ahay.src-commit"}}' 2>/dev/null)
+    if [ "$got" != "$RSF_COMMIT" ]; then
+        echo "  ❌ $image 的 org.ahay.src-commit=[$got]，期望 [$RSF_COMMIT]"
+        return 1
+    fi
+    echo "  ✅ 溯源标签一致: $got"
+}
+
 # ==================== 构建后自检 ====================
 # 这次会话里出现过「构建成功但镜像缺能力」：多阶段镜像没带 libgomp1，
 # 结果 2018 个程序里有 205 个一运行就崩，但 build 退出码是 0。
@@ -225,6 +246,11 @@ else
     git reset --hard "origin/$RSF_BRANCH" || {
         echo "❌ git reset --hard 失败，已中止"; exit 1;
     }
+    # 清掉上一次构建留下的 .o、以及任何未跟踪的临时文件：
+    # 否则本地连续构建时，旧产物会让"这次到底编了什么"变得不可知。
+    git clean -xdfq || {
+        echo "❌ git clean 失败，已中止"; exit 1;
+    }
 fi
 
 echo "🔄 读取版本信息"
@@ -251,6 +277,12 @@ for variant in "${VARIANTS[@]}"; do
         .
 
     if [ $? -ne 0 ]; then
+        FAILED_VARIANTS+=("$variant")
+        continue
+    fi
+
+    # 溯源断言放在自检之前：便宜，而且能挡住"编的是另一份源码"这种最难查的错
+    if ! assert_label "$img"; then
         FAILED_VARIANTS+=("$variant")
         continue
     fi
