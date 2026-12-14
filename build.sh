@@ -208,6 +208,14 @@ smoke_test() {
         python3 -c "import rsf.proj" \
             && echo "  ✅ rsf.proj 可用" \
             || { echo "  ❌ rsf.proj 不可用（SCons / PYTHONPATH 有问题）"; exit 1; }
+
+        # SWIG 扩展必须单独断言：m8r 在 c_m8r 导入失败时会静默退回纯 Python，
+        # 所以"import m8r 没报错"并不代表 SWIG 可用。
+        # c_m8r.py 在导入时会无条件 import _c_m8r，能过就说明原生扩展真的加载了；
+        # 再用 _swig_ 确认 m8r 确实在用它，而不是走了回退分支。
+        python3 -c "import c_m8r, m8r; assert getattr(m8r, \"_swig_\", False), \"m8r 退回了纯 Python\"" \
+            && echo "  ✅ SWIG 扩展可用（c_m8r + m8r）" \
+            || { echo "  ❌ SWIG 扩展不可用（c_m8r 导入失败，或 m8r 未启用 SWIG）"; exit 1; }
     '
 }
 # =================================================

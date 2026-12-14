@@ -101,7 +101,7 @@ docker inspect --format '{{index .Config.Labels "org.ahay.src-date"}}' madagasca
 | X11 / `sfpen` / `scons view` | ✅ | X11 图形显示 |
 | `scons` + `rsf.proj` | ✅ | 端到端验证通过 |
 | numpy | ✅ 1.26.4 | 可用 `fft1()` 等元编程 |
-| Python 3.12 + SWIG | ✅ | SWIG 扩展随构建安装；自检覆盖 `rsf.proj`（见「未验证」中关于 `m8r` 的说明） |
+| Python 3.12 + SWIG | ✅ | 自检直接断言 `c_m8r` 可导入、且 `m8r` 启用 SWIG（不是纯 Python 回退） |
 | Madagascar FFT | ✅ | `sffft` `sffft1` `sffft2` `sffft3` `sffft3d` `sffftwave1/2/3` `sffftxcor` `sffftexpa` 等 48 个 |
 | FFTW 加速 | ✅ | `FFTW='fftw3f'` `FFTWOMP='fftw3f_threads'` —— 多线程 FFTW 后端 |
 | TIFF / JPEG / PPM 输出 | ✅ | |
@@ -199,10 +199,12 @@ system/seismic    地震处理程序
   ✅ mpirun 可用
   ✅ numpy 1.26.4
   ✅ rsf.proj 可用
+  ✅ SWIG 扩展可用（c_m8r + m8r）
 ```
 
 自检内容：扫描全部 2023 个二进制的动态链接、实跑 `sfin`、检查 `mpirun`、
-导入 `numpy` 与 `rsf.proj`，并核对镜像的 `org.ahay.src-commit` 标签与本次构建的 commit 一致。
+导入 `numpy`、`rsf.proj` 与 `c_m8r`（并确认 `m8r` 启用 SWIG），
+以及核对镜像的 `org.ahay.src-commit` 标签与本次构建的 commit 一致。
 
 **为什么必须自动做**——见「设计决策」第 2 条：曾经发生过 `docker build` 退出码为 0、
 但镜像里 205 个程序一运行就崩的情况。没有自检，这种失败会直接变成一个发布出去的坏镜像。
@@ -571,10 +573,8 @@ slim  =  FROM ubuntu + 推导清单 + COPY RSFAPP
 
 诚实起见，以下内容**尚未实测**：
 
-- **Python 的 `m8r` / SWIG 扩展未纳入自检**。构建时装了 `swig`，理论上
-  `python3 -c "import m8r, c_m8r"` 可用，但自检目前只验证 `rsf.proj`（SCons 框架）。
-  `m8r` 在 `c_m8r` 导入失败时会**静默退回纯 Python 实现**，所以"没报错"不等于 SWIG 可用。
-  建议在镜像里手动确认一次，确认后再把 `import c_m8r` 加进 `build.sh` 的自检。
+- **`m8r` 只验证到"能导入且启用 SWIG"**。自检确认 `c_m8r` 原生扩展可加载、
+  `m8r` 没有退回纯 Python，但没有逐个跑它的 `File` / `Filter` / `Vplot` 接口。
 - **SuiteSparse 程序未逐一验证**。configure 检测到 `SuiteSparse` 可用，
   但没有确认哪些稀疏求解程序真正安装并可运行。
 - **BLAS / LAPACK 具体启用了哪些程序未确认**。两者均检测通过，
