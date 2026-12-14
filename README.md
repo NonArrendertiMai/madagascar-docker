@@ -1,7 +1,7 @@
 # Madagascar Docker
 
 把 [Madagascar](https://ahay.org/)（地震/信号处理软件，简称 RSF）打包成 Docker 镜像，
-提供两种变体：**full**（含源码树与编译工具链，可改可重编）和 **slim**（仅运行时，约 383 MB）。
+提供两种变体：**full**（含源码树与编译工具链，可改可重编）和 **slim**（仅运行时，下载约 372 MB）。
 
 镜像由 GitHub Actions 从 [ahay/src](https://github.com/ahay/src) 的 master 分支自动构建，
 以**提交日期 + 上游短 SHA** 作为版本号（形如 `20261210-0e2229d`），
@@ -53,11 +53,12 @@ docker run --rm madagascar-slim:latest sfin
 | | full | slim |
 |---|---|---|
 | 镜像 | `madagascar-full:YYYYMMDD-<短SHA>`<br>`madagascar-full:latest` | `madagascar-slim:YYYYMMDD-<短SHA>`<br>`madagascar-slim:latest` |
-| 体积 | ~993 MB | ~383 MB |
+| 体积（tar.gz） | 986 MB | 372 MB |
 | 源码树 | ✅ `/root/RSFSRC` | ❌ 不含 |
-| 编译工具链 | ✅ gcc / gfortran / make / scons / swig | ❌ |
+| 编译器与 SWIG | ✅ gcc / gfortran / make / swig | ❌ |
+| scons | ✅ | ✅ 跑 SConstruct 流程必需 |
 | 可改源码重编 | ✅ | ❌ |
-| 程序数量 | 2018 | 2018 |
+| 程序数量 | 2023 | 2023 |
 | 适用场景 | 改 Madagascar 源码、加自己的模块 | 日常跑 `scons` 处理流程 |
 
 两个镜像的**程序完全相同**（都来自同一份构建产物），差异只在源码树和工具链。
@@ -513,6 +514,28 @@ slim  =  FROM ubuntu + 推导清单 + COPY RSFAPP
 `--target` 指定目标。**两个目标共用 builder 层，所以 compile 只执行一次。**
 `slim` 放在文件最后，成为 `docker build .` 的默认目标（更常用、更小）。
 
+### 11. 版本号只用日期会撞名，tag 也会悬空
+
+**现象**：同一上游提交连续跑了三次，三次都在最后一步 `Create GitHub Release` 失败；
+另外 10 个 tag 全部指向同一个提交，而那个提交在重建历史后已经不在任何分支上。
+
+**原因**：
+
+- tag 只取 `YYYYMMDD`。同一天 master 推了两次 → 第二次撞名；
+  强制重建（改了 Dockerfile 但上游没动）→ 必然撞名。
+- `gh release create` 不幂等，撞名就整步失败——而它排在 40 分钟构建之后，
+  构建成果全部作废。
+- `gh release create` 不带 `--target` 时，tag 指向默认分支的当前 HEAD，
+  而不是产出这批资产的提交。
+
+**解决**：
+
+- 版本号 = `YYYYMMDD-<上游短SHA>`，唯一且可读。
+- release 步骤先 `gh release view`：已存在就 `upload --clobber` + `edit`，
+  不存在才 `create --target`。同一天重跑只是覆盖资产，不再失败。
+- 强推历史后，旧 tag 会变成指向孤儿提交。要么不动（靠 release body 溯源），
+  要么一并删除；本仓库选择删除。
+
 ---
 
 ## 未验证与已知限制
@@ -536,6 +559,9 @@ slim  =  FROM ubuntu + 推导清单 + COPY RSFAPP
 
 - **`ENV PYTHONPATH` 硬编码了 `python3.12`**（Ubuntu 24.04 的默认 Python）。
   基础镜像升级到 25.04（Python 3.13）后会静默失效。
+- **slim 里没有 `mpirun`**。`openmpi-bin` 提供的是程序而不是共享库，`ldd` 推导不到，
+  所以 slim 只带 MPI 运行时库（`libopenmpi3t64`）。要跑多进程 MPI 请用 `full`，
+  或在 slim 里 `apt-get install openmpi-bin`。
 - **`--depth=1` 的克隆没有历史**。`git log` 只有一条提交，无法 `blame` 或 `bisect`。
   查历史请另做克隆：`git clone --filter=blob:none https://github.com/ahay/src /tmp/hist`
   （注意：`-S` 内容搜索会触发全部 blob 下载，很占磁盘）。

@@ -263,7 +263,7 @@ jobs:
           \`${FULL}\`
           \`madagascar-full:latest\`
 
-          Slim (仅运行时，约 400 MB)：
+          Slim (仅运行时，约 372 MB)：
 
           \`${SLIM}\`
           \`madagascar-slim:latest\`
