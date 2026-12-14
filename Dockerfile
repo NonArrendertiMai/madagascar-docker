@@ -7,9 +7,13 @@
 #    slim    : 精简镜像，只保留运行时所需（默认目标，放在最后）
 #
 #  构建：
-#    docker build --target full -t madagascar.full.<date> .
-#    docker build --target slim -t madagascar.slim.<date> .
-#    build.sh 会依次构建两者，第二次命中 builder 层缓存，不会重复编译。
+#    ./build.sh                       # 一次编译，产出 full + slim 两个镜像（推荐）
+#    ./build.sh slim                  # 只要 slim
+#    手工构建：docker build --target slim -t madagascar-slim:<日期>-<短SHA> .
+#    版本号由 build.sh 生成（形如 20261210-0e2229d），手工构建时需自己填。
+#
+#  两个目标共用同一个 builder 阶段，compile 只执行一次：
+#  后构建的目标直接命中 builder 层缓存，不会重复 make。
 # ============================================================
 
 
@@ -64,8 +68,7 @@ RUN mkdir -p /runtime && \
 RUN mkdir -p /root/RSFDATA /root/RSFRUN
 
 # 溯源：由 build 脚本通过 --build-arg 注入。
-# 日期版本号无法唯一标识一次构建（同一天 master 可能被推多次），
-# 真正定位代码版本的是这个 commit。
+# 镜像 tag 里只带 7 位短 SHA，这里写完整的 40 位，作为唯一依据。
 ARG RSF_COMMIT=unknown
 ARG RSF_DATE=unknown
 LABEL org.ahay.src-commit="${RSF_COMMIT}" \
@@ -80,8 +83,12 @@ ENV RSFDATA=/root/RSFDATA/
 ENV DATAPATH=/root/RSFDATA/
 ENV PATH=$RSFROOT/bin:$PATH
 ENV MANPATH=$RSFROOT/share/man:/usr/share/man
-ENV LD_LIBRARY_PATH=$RSFROOT/lib:$LD_LIBRARY_PATH
-ENV PYTHONPATH=$RSFROOT/lib/python3.12/site-packages:$PYTHONPATH
+# 不要写成 "$RSFROOT/lib:$LD_LIBRARY_PATH"：变量为空时会留下尾部冒号，
+# 而 LD_LIBRARY_PATH / PYTHONPATH 里的空项含义是「当前目录」，
+# 于是任意工作目录下的同名库/模块都会盖住镜像自带的。
+ENV LD_LIBRARY_PATH=$RSFROOT/lib
+ENV PYTHONPATH=$RSFROOT/lib/python3.12/site-packages
+# Julia 的尾部冒号是刻意保留的：空项表示追加默认加载路径。
 ENV JULIA_LOAD_PATH=$RSFROOT/lib:${JULIA_LOAD_PATH}:
 
 WORKDIR /root/RSFRUN
@@ -109,14 +116,16 @@ LABEL org.ahay.src-commit="${RSF_COMMIT}" \
 
 # 运行库：主体来自编译层推导的清单，其余为 ldd 看不到但运行时必需的。
 # libgomp1 必须显式声明：多阶段镜像不保留编译层依赖。
+# scons 必须留：slim 的用途就是跑 SConstruct 流程。
+# python3-pip / python3-setuptools 不装：只在编译期需要（builder 已装），
+# 运行时 import rsf.proj 用不到，缺了它们 slim 反而少几十 MB。
 COPY --from=builder /runtime/pkgs.txt /runtime/pkgs.txt
 RUN apt-get update && apt-get install -y --no-install-recommends \
     $(cat /runtime/pkgs.txt) \
     libgomp1 \
     libx11-6 libxt6 libxext6 libxaw7 \
     libpng16-16 libjpeg-turbo8 libtiff6 \
-    python3 python-is-python3 python3-numpy python3-pip scons \
-    python3-setuptools man-db \
+    python3 python-is-python3 python3-numpy scons man-db \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /runtime/pkgs.txt \
     && mkdir -p /root/RSFDATA /root/RSFRUN
@@ -130,8 +139,9 @@ ENV RSFDATA=/root/RSFDATA/
 ENV DATAPATH=/root/RSFDATA/
 ENV PATH=$RSFROOT/bin:$PATH
 ENV MANPATH=$RSFROOT/share/man:/usr/share/man
-ENV LD_LIBRARY_PATH=$RSFROOT/lib:$LD_LIBRARY_PATH
-ENV PYTHONPATH=$RSFROOT/lib/python3.12/site-packages:$PYTHONPATH
+# 同 builder 阶段：不带尾部冒号，避免把当前目录塞进库/模块搜索路径。
+ENV LD_LIBRARY_PATH=$RSFROOT/lib
+ENV PYTHONPATH=$RSFROOT/lib/python3.12/site-packages
 ENV JULIA_LOAD_PATH=$RSFROOT/lib:${JULIA_LOAD_PATH}:
 
 WORKDIR /root/RSFRUN

@@ -154,22 +154,32 @@ image_name() { echo "madagascar-$1:$RSF_VERSION"; }
 smoke_test() {
     local image="$1"
     echo "--- 自检 $image ---"
+    # 用镜像内的 $RSFROOT，不写死 /root/RSFAPP：
+    # 目录一旦调整，写死的路径会让循环空转、0 个程序也判通过。
     docker run --rm "$image" bash -c '
+        root="${RSFROOT:-/root/RSFAPP}"
         n=0; bad=0
-        for f in /root/RSFAPP/bin/*; do
+        for f in "$root"/bin/*; do
             ldd "$f" 2>/dev/null | grep -q "not found" && bad=$((bad+1))
             n=$((n+1))
         done
         echo "  程序 $n 个, 损坏 $bad 个"
         [ "$bad" -eq 0 ] || { echo "  ❌ 有程序缺失运行时依赖"; exit 1; }
+        [ "$n" -ge 1900 ] || { echo "  ❌ 程序数量异常：只有 $n 个"; exit 1; }
 
         sfspike n1=100 k1=20 > /tmp/x.rsf \
             && sfin /tmp/x.rsf > /dev/null \
             && echo "  ✅ sfin 可用" \
             || { echo "  ❌ sfin 不可用"; exit 1; }
 
-        python3 -c "import numpy,sys; print(\"  ✅ numpy\", numpy.__version__)" \
+        python3 -c "import numpy; print(\"  ✅ numpy\", numpy.__version__)" \
             || { echo "  ❌ numpy 不可用"; exit 1; }
+
+        # import rsf.proj 会连带拉起 SCons 与整个流程机制，
+        # 挂了等于 scons 流程不可用，而 ldd 查不出这类问题。
+        python3 -c "import rsf.proj" \
+            && echo "  ✅ rsf.proj 可用" \
+            || { echo "  ❌ rsf.proj 不可用（SCons / PYTHONPATH 有问题）"; exit 1; }
     '
 }
 # =================================================
@@ -230,6 +240,7 @@ for variant in "${VARIANTS[@]}"; do
     img="$(image_name "$variant")"
     print_msg "3. 构建 $variant -> $img" "32"
 
+    # 构建时只打版本 tag；latest 等自检通过再移动（见下方）
     docker build \
         "${DOCKER_BUILD_ARGS[@]}" \
         --target "$variant" \
@@ -237,7 +248,6 @@ for variant in "${VARIANTS[@]}"; do
         --build-arg RSF_DATE="$RSF_DATE" \
         -f "$DOCKERFILE" \
         -t "$img" \
-        -t "madagascar-$variant:latest" \
         .
 
     if [ $? -ne 0 ]; then
@@ -257,6 +267,9 @@ for variant in "${VARIANTS[@]}"; do
             continue
         fi
     fi
+
+    # 自检通过才把 latest 指过来：坏镜像不该顶掉已有的 latest
+    docker tag "$img" "madagascar-$variant:latest"
 
     BUILT_IMAGES+=("$img")
     BUILT_VARIANTS+=("$variant")

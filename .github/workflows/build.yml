@@ -33,7 +33,7 @@ jobs:
       # 1. 获取当前仓库
       # ========================================
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       # ========================================
       # 2. 获取 Madagascar master 最新版本

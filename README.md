@@ -376,6 +376,9 @@ ModuleNotFoundError: No module named 'distutils':
 > **注意**：Ubuntu 24.04 **没有** `python3-distutils` 包（只有不相干的 `python3-distutils-extra`）。
 > 而 `full` 镜像当时"碰巧"能构建成功，是因为它装了 `python3-pip`，而 pip 的依赖链带进了 setuptools。
 > slim 没有 pip，所以炸了。**不要依赖这种间接依赖。**
+>
+> 现状：`slim` 不参与编译，只 `COPY` 编译产物，因此运行时不需要 pip / setuptools，
+> 这两个包已从 slim 中移除；`full` / `builder` 仍然保留（要能重编）。
 
 ### 2. 多阶段镜像必须显式声明 `libgomp1`
 
