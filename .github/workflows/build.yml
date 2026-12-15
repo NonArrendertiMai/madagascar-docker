@@ -33,8 +33,7 @@ jobs:
       # 1. 获取当前仓库
       # ========================================
       - name: Checkout repository
-        # 锁完整 commit SHA，不随 tag 漂移（v5.1.0）
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        uses: actions/checkout@v5
 
       # ========================================
       # 2. 腾出磁盘空间
@@ -396,43 +395,3 @@ jobs:
                 echo "清理旧 release: $old"
                 gh release delete "$old" --repo "$GH_REPO" --yes --cleanup-tag || true
               done || echo "⚠ 旧 release 清理未完成（不影响本次发布）"
-
-      # ========================================
-      # 10. 失败兜底：把已导出的产物上传为 workflow artifact
-      #     仅在此前步骤失败时触发。Release 创建/上传失败时，
-      #     仍可从本次 run 页面下载 tar.gz，不必等下次重建。
-      #     保留 3 天；已压缩的包不再二次压缩。
-      # ========================================
-      - name: Upload exported images on failure (fallback)
-        if: failure() && steps.decision.outputs.build == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: madagascar-images-${{ steps.madagascar.outputs.version }}
-          path: |
-            madagascar-full-${{ steps.madagascar.outputs.version }}.tar.gz
-            madagascar-full-${{ steps.madagascar.outputs.version }}.tar.gz.sha256
-            madagascar-slim-${{ steps.madagascar.outputs.version }}.tar.gz
-            madagascar-slim-${{ steps.madagascar.outputs.version }}.tar.gz.sha256
-          if-no-files-found: warn
-          compression-level: 0
-          overwrite: true
-          retention-days: 3
-
-      # ========================================
-      # 11. 失败报告：写步骤汇总并输出 error 注解
-      #     （GitHub 会按账号通知设置发送 workflow 失败通知）
-      # ========================================
-      - name: Report failure
-        if: failure()
-        shell: bash
-        run: |
-          {
-            echo "## ❌ Madagascar Docker 运行失败"
-            echo
-            echo "- 触发事件：\`${GITHUB_EVENT_NAME}\`"
-            echo "- 提交：\`${GITHUB_SHA}\`"
-            echo "- 运行链接：${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-            echo "- 若已导出镜像，可在本 run 页面下方 Artifacts 下载兜底包。"
-            echo "- 失败原因请查看上方标红的步骤日志。"
-          } >> "$GITHUB_STEP_SUMMARY"
-          echo "::error title=Madagascar Docker 构建/发布失败 ::${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
