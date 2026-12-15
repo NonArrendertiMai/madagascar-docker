@@ -186,8 +186,8 @@ dsf 'sfsegyread tape=/segy/line.sgy tfile=line.h > line.rsf'
 几点说明：
 
 - `sfget` 是**读头里的参数值**，不是下载工具；`sfdd` 用于数据类型转换。
-- `dmpi` 已设置 OpenMPI 以 root 运行所需的许可变量，但**未在发布镜像内实测**；
-  首次使用建议先跑 `dmpi -n 2 hostname` 验证。
+- `dmpi` 已设置 OpenMPI 以 root 运行所需的许可变量，并在镜像内实测通过
+  （`dmpi -n 2 hostname` 输出两行；不设变量时 `mpirun` 会拒绝以 root 运行）。
 - 绘图程序输出 `.vpl`，显示需要 X11（`dview` 或 `scons view`）。
   镜像里没有 ghostscript / `pstoimg`，因此不能把 `.vpl` 直接转成 PNG。
 - `sfwiggle` / `sfgrey` / `sfcontour` 等既可以写成管道，也可以放进
@@ -210,12 +210,13 @@ xhost +local:root
 ```
 
 辅助脚本检测到 `DISPLAY` 时会自动加 `--net=host`，并挂载
-`/tmp/.X11-unix` 与 `~/.Xauthority`（文件不存在就不挂），
-本地桌面和 SSH 转发两种方式都适用。常驻容器在 `dstart` 时固定了当时的
-`DISPLAY`，换会话后请先 `dstop` 再 `dstart`。
+`/tmp/.X11-unix` 与 `~/.Xauthority`（文件不存在就不挂）。
+本地桌面和 SSH X11 转发都适用；SSH 转发时 `DISPLAY` 常是 `主机名:10.0`，
+这时 `--net=host` 是必需的（去掉会报 `Can't open display`）。常驻容器在
+`dstart` 时固定了当时的 `DISPLAY`，换会话后请先 `dstop` 再 `dstart`。
 
-> 脚本默认不挂载整个 `/tmp`。如果 `sfpen` 在容器内报临时文件相关的错误，
-> 可在 `madagascar-docker.sh` 中取消 `-v /tmp:/tmp -v /var/tmp:/var/tmp` 那行注释再试。
+脚本不挂载整个 `/tmp` 和 `/var/tmp`（实测出图不需要，挂载反而会覆盖容器
+自己的 `/tmp`）。万一遇到容器内临时文件相关的报错，可在脚本里取消对应注释后重试。
 
 ### 镜像溯源
 

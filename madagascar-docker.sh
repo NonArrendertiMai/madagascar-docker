@@ -171,8 +171,8 @@ dview() {
 }
 
 # 在容器内跑 mpirun。OpenMPI 默认拒绝以 root 运行，
-# 这里显式给出许可（容器内就是 root）。
-# 注意：这条未在发布镜像内实测，首次使用建议先跑 dmpi -n 2 hostname。
+# 这里显式给出许可（容器内就是 root）。已在镜像内实测：
+# dmpi -n 2 hostname 输出两行；不设变量时 mpirun 按预期拒绝 root。
 dmpi() {
     _rsf_common
     docker run --rm "${_RSF_COMMON[@]}" \
