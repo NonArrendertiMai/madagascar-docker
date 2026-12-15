@@ -80,7 +80,7 @@ docker run --rm madagascar-slim:latest bash -c 'sfspike n1=10 | sfin'
 /root/RSFRUN     工作目录，WORKDIR
 ```
 
-镜像默认以 root 运行。使用时把宿主的项目目录和数据目录挂载进去：
+镜像默认以 root 运行。可以直接用 `docker run` 挂载：
 
 ```bash
 # 在含 SConstruct 的项目目录里跑 scons
@@ -94,113 +94,108 @@ docker run --rm \
   -v "$PWD:/root/RSFRUN" -v ~/RSFDATA:/root/RSFDATA \
   -w /root/RSFRUN \
   madagascar-slim:latest sfin data.rsf
-
-# 进交互 shell
-docker run --rm -it \
-  -v "$PWD:/root/RSFRUN" -v ~/RSFDATA:/root/RSFDATA \
-  -w /root/RSFRUN \
-  madagascar-slim:latest bash
 ```
 
-镜像包含 `sfpen` / `scons view` 图形显示、Python 3.12 + numpy + SWIG
-（`import m8r, rsf.proj`）、FFTW 多线程、TIFF / JPEG / PPM 输出与 MPI（`mpirun`）。
+### 辅助脚本（推荐）
 
-> **注意**：当前版本已移除 `sfftw` 与 `mwfft` / `mwfft3d`，分别改用
-> `sffft`（`sffft1` / `sffft2` / `sffft3`）与 `sffft3d`；
-> SConstruct 里的 `Flow(..., 'fftw forward')` 相应改成 `'fft forward'`。
-
-### 宿主辅助函数
-
-把下面内容加入宿主机 `~/.bashrc`。作用是把 `scons` 和常用命令包进容器里跑，
-不用切换环境。
+仓库根目录的 [`madagascar-docker.sh`](madagascar-docker.sh) 把常用操作封装成 shell 函数。
+把它放到本地并在 `~/.bashrc` 中加载：
 
 ```bash
-# ============ Madagascar Docker ============
-export DATAPATH=~/RSFDATA/
+curl -fsSL https://raw.githubusercontent.com/NonArrendertiMai/madagascar-docker/main/madagascar-docker.sh \
+  -o ~/.madagascar-docker.sh
 
-# 要用的镜像。按需改这里切换版本 / 变体。
-RSF_IMAGE="${RSF_IMAGE:-madagascar-slim:latest}"
-
-# 免常驻：跑 scons 类命令
-dscons() {
-    local x11=()
-    if [ -n "${DISPLAY:-}" ] && [ -d /tmp/.X11-unix ]; then
-        x11+=(--net=host -e "DISPLAY=$DISPLAY" -v /tmp/.X11-unix:/tmp/.X11-unix)
-    fi
-    if [ -f "$HOME/.Xauthority" ]; then
-        x11+=(-v "$HOME/.Xauthority:/root/.Xauthority")
-    fi
-    docker run -it --rm \
-        "${x11[@]}" \
-        -v "$PWD:/root/RSFRUN" \
-        -v "$DATAPATH:/root/RSFDATA" \
-        -w /root/RSFRUN \
-        "$RSF_IMAGE" \
-        scons "$@"
-}
-
-# 启动常驻容器（跑完记得 dstop）
-dstart() {
-    local x11=()
-    if [ -n "${DISPLAY:-}" ] && [ -d /tmp/.X11-unix ]; then
-        x11+=(--net=host -e "DISPLAY=$DISPLAY" -v /tmp/.X11-unix:/tmp/.X11-unix)
-    fi
-    if [ -f "$HOME/.Xauthority" ]; then
-        x11+=(-v "$HOME/.Xauthority:/root/.Xauthority")
-    fi
-    docker rm -f madagascar >/dev/null 2>&1
-    docker run -d \
-        --name madagascar \
-        --restart unless-stopped \
-        "${x11[@]}" \
-        -v "$PWD:/root/RSFRUN" \
-        -v "$DATAPATH:/root/RSFDATA" \
-        "$RSF_IMAGE" \
-        sleep infinity
-}
-
-# 在常驻容器里执行命令。不带参数则进交互 shell。
-d() {
-    if ! docker ps --filter "name=^/madagascar$" --format '{{.Names}}' | grep -q .; then
-        echo -e "\033[31m没有找到运行中的 madagascar 容器，请先执行 dstart\033[0m" >&2
-        return 1
-    fi
-    if [ $# -eq 0 ]; then
-        docker exec -it madagascar bash
-    else
-        docker exec -it madagascar "$@"
-    fi
-}
-
-dstop() {
-    docker stop madagascar >/dev/null 2>&1 && echo "已停止 madagascar 容器"
-    docker rm madagascar >/dev/null 2>&1
-}
+echo '[ -f ~/.madagascar-docker.sh ] && source ~/.madagascar-docker.sh' >> ~/.bashrc
+source ~/.bashrc
 ```
 
-保存后 `source ~/.bashrc`。
+脚本只定义函数，加载时不会启动容器；它不包含在镜像和 Release 的 tar 包里，
+从本仓库获取（不能直连 GitHub 时，可先走代理或直接复制文件内容）。
 
-#### 用法
+| 函数 | 作用 |
+|---|---|
+| `drun <命令> [参数...]` | 在一次性容器里执行任意命令，如 `drun sfin data.rsf` |
+| `dsf '<命令或管道>'` | 在容器内执行整条命令 / 管道 |
+| `dpy <脚本> [参数...]` | 运行 Python 脚本（`m8r` / `rsf.proj`） |
+| `dinfo <文件>...` | 打印 RSF 头与数据统计（`sfin` + `sfattr`） |
+| `dview <文件.vpl>...` | 用 `sfpen` 显示图形（需要 X11） |
+| `dscons [参数...]` | 在当前目录跑 `scons` |
+| `dmpi <参数...>` | 跑 `mpirun`（已处理 root 运行限制） |
+| `dsh` | 一次性交互 shell |
+| `dstart` / `d` / `dstop` | 启动 / 进入 / 停止常驻容器 |
+
+所有函数都会把当前目录挂到 `/root/RSFRUN`，把 `$DATAPATH`
+（默认 `~/RSFDATA`）挂到 `/root/RSFDATA`。镜像由 `RSF_IMAGE` 指定，
+默认 `madagascar-slim:latest`。
+
+#### 常见用法
 
 ```bash
-cd 你的项目目录          # 含 SConstruct 的目录
+# 单条命令 / 查看头信息
+drun sfin data.rsf
+dinfo data.rsf other.rsf
 
-dscons                  # 等价于容器内 scons
-dscons -c               # 清理
-dscons view             # 查看图形结果（需要 X11）
-dscons -Q               # 交互式 scons
+# 一行管道（引号内按容器内的 shell 解析，可用 | 和 >）
+dsf 'sfspike n1=1000 k1=300 | sfbandpass fhi=2 phase=y | sfwiggle | sfpen'
 
-dstart                  # 启动常驻容器
-d ls -a                 # 在容器里跑任意命令
+# 运行 Python 脚本
+dpy flow.py
+
+# SCons 流程
+dscons -Q
+dscons -j4
+dscons -n            # 只打印将要执行的命令
+dscons view          # 依次显示图形（需要 X11）
+dscons -c            # 清理
+
+# SEGY / SU 与 RSF 互转（文件放在当前目录）
+dsf 'sfsegyread tape=line.sgy tfile=line.h > line.rsf'
+dsf 'sfsegywrite < line.rsf tape=out.sgy'
+
+# 交互 shell：连续执行多条命令，避免反复启动容器
+dsh
+
+# 常驻容器（适合边改边跑）
+dstart
 d sfin data.rsf
-dstop                   # 用完关闭
+dstop
 ```
 
-**建议优先用 `dscons`**：它免常驻，用完即走，不占内存。
+**切换镜像**：`RSF_IMAGE=madagascar-full:latest dscons`，或写进 `~/.bashrc` 长期生效。
+
+**额外挂载**：数据不在当前目录或 `$DATAPATH` 时，用 `RSF_EXTRA` 追加 docker 参数。
+它是 bash 数组，每个元素是一个独立参数，需要**单独一行**赋值：
+
+```bash
+RSF_EXTRA=(-v /mnt/segy:/segy:ro --cpus=4)
+dsf 'sfsegyread tape=/segy/line.sgy tfile=line.h > line.rsf'
+```
+
+### 常用 Madagascar 命令速查
+
+| 用途 | 命令 |
+|---|---|
+| 生成测试数据 | `sfspike` `sfmath` `sfnoise` |
+| 查看 / 修改头 | `sfin` `sfattr` `sfget` `sfput` `sfheadermath` |
+| 窗口与轴操作 | `sfwindow` `sftransp` `sfcat` `sfstack` |
+| 滤波与变换 | `sfbandpass` `sffft1` `sffft3` `sfscale` `sfadd` |
+| SEGY / SU | `sfsegyread` `sfsegywrite` |
+| 绘图 | `sfwiggle` `sfgrey` `sfcontour` `sfbox` `sfgraph` `sfpen` |
+| 查文档 | 命令不带参数；或 `drun sfdoc -k <关键词>` |
+
+几点说明：
+
+- `sfget` 是**读头里的参数值**，不是下载工具；`sfdd` 用于数据类型转换。
+- `dmpi` 已设置 OpenMPI 以 root 运行所需的许可变量，但**未在发布镜像内实测**；
+  首次使用建议先跑 `dmpi -n 2 hostname` 验证。
+- 绘图程序输出 `.vpl`，显示需要 X11（`dview` 或 `scons view`）。
+  镜像里没有 ghostscript / `pstoimg`，因此不能把 `.vpl` 直接转成 PNG。
+- `sfwiggle` / `sfgrey` / `sfcontour` 等既可以写成管道，也可以放进
+  SConstruct 的 `Flow` / `Result`。
 
 ### X11 前置配置
 
-要用 `scons view` 或 `sfpen` 显示图形：
+要用 `scons view` / `sfpen` 显示图形：
 
 ```bash
 # 允许容器访问 X11
@@ -213,6 +208,14 @@ xhost +local:root
 #   X11UseLocalhost no
 # 然后 sudo systemctl restart sshd
 ```
+
+辅助脚本检测到 `DISPLAY` 时会自动加 `--net=host`，并挂载
+`/tmp/.X11-unix` 与 `~/.Xauthority`（文件不存在就不挂），
+本地桌面和 SSH 转发两种方式都适用。常驻容器在 `dstart` 时固定了当时的
+`DISPLAY`，换会话后请先 `dstop` 再 `dstart`。
+
+> 脚本默认不挂载整个 `/tmp`。如果 `sfpen` 在容器内报临时文件相关的错误，
+> 可在 `madagascar-docker.sh` 中取消 `-v /tmp:/tmp -v /var/tmp:/var/tmp` 那行注释再试。
 
 ### 镜像溯源
 

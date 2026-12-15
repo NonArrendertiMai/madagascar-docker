@@ -5,6 +5,7 @@
 **/.git
 .github
 README.md
+madagascar-docker.sh
 *.tar.gz
 *.sha256
 
