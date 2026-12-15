@@ -188,8 +188,11 @@ dsf 'sfsegyread tape=/segy/line.sgy tfile=line.h > line.rsf'
 - `sfget` 是**读头里的参数值**，不是下载工具；`sfdd` 用于数据类型转换。
 - `dmpi` 已设置 OpenMPI 以 root 运行所需的许可变量，并在镜像内实测通过
   （`dmpi -n 2 hostname` 输出两行；不设变量时 `mpirun` 会拒绝以 root 运行）。
-- 绘图程序输出 `.vpl`，显示需要 X11（`dview` 或 `scons view`）。
-  镜像里没有 ghostscript / `pstoimg`，因此不能把 `.vpl` 直接转成 PNG。
+- 绘图程序输出 `.vpl`，显示需要 X11（`dview` 或 `scons view`）；也可以不显示直接导出：
+  `dsf 'vpconvert format=png fig.vpl'` 生成 `fig.png`。支持
+  `ps` / `eps` / `png` / `svg` / `ppm` / `jpeg` / `tiff` / `gif`；
+  PDF 用 `dsf 'vpconvert pen=pdf format=pdf fig.vpl'`（默认 `format=pdf` 依赖外部
+  `epstopdf`，镜像未装）。
 - `sfwiggle` / `sfgrey` / `sfcontour` 等既可以写成管道，也可以放进
   SConstruct 的 `Flow` / `Result`。
 

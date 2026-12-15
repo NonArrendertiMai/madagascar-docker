@@ -57,6 +57,17 @@ RUN JOBS=$(nproc); [ "$JOBS" -gt 8 ] && JOBS=8; \
     && make install \
     && find /root/RSFSRC -name "*.o" -delete
 
+# 不把 Python 小版本写死：探测实际的 pythonX.Y，建 lib/python3 -> pythonX.Y 链接，
+# 后面 ENV PYTHONPATH 统一走 lib/python3/site-packages。基础镜像升级 Python 版本后
+# （例如 3.12 -> 3.13）重新构建即可，PYTHONPATH 仍指向有效目录。
+# 若安装产物不在预期位置，在这里显式失败，而不是留到运行时静默找不到模块。
+RUN set -e; \
+    root=/root/RSFAPP; \
+    pyver=$(python3 -c 'import sys; print("python%d.%d" % sys.version_info[:2])'); \
+    [ -d "$root/lib/$pyver/site-packages" ] || { echo "❌ 找不到 $root/lib/$pyver/site-packages"; exit 1; }; \
+    rm -rf "$root/lib/python3"; \
+    ln -s "$pyver" "$root/lib/python3"
+
 # 从已编译的二进制反查运行时依赖，产出精确的 deb 包清单。
 # readlink -f 不可省：ldd 报 /lib/... ，但 usrmerge 后 dpkg 记录的是 /usr/lib/... ，
 # 不做规范化 dpkg -S 会 100% 查不到，导致清单为空。
@@ -97,7 +108,8 @@ ENV MANPATH=$RSFROOT/share/man:/usr/share/man
 # 而 LD_LIBRARY_PATH / PYTHONPATH 里的空项含义是「当前目录」，
 # 于是任意工作目录下的同名库/模块都会盖住镜像自带的。
 ENV LD_LIBRARY_PATH=$RSFROOT/lib
-ENV PYTHONPATH=$RSFROOT/lib/python3.12/site-packages
+# 经 lib/python3 链接进入实际的 pythonX.Y/site-packages（见构建阶段），不写死版本。
+ENV PYTHONPATH=$RSFROOT/lib/python3/site-packages
 # Julia 的尾部冒号是刻意保留的：空项表示追加默认加载路径。
 ENV JULIA_LOAD_PATH=$RSFROOT/lib:${JULIA_LOAD_PATH}:
 
@@ -146,15 +158,25 @@ RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/80-retries \
 # 只搬安装产物，不搬源码树与编译工具
 COPY --from=builder /root/RSFAPP /root/RSFAPP
 
+# 重新确保 lib/python3 链接指向当前 Python 版本的 site-packages。
+# 不依赖 COPY --from 对符号链接的处理方式；目标目录缺失则显式失败。
+RUN set -e; \
+    root=/root/RSFAPP; \
+    pyver=$(python3 -c 'import sys; print("python%d.%d" % sys.version_info[:2])'); \
+    [ -d "$root/lib/$pyver/site-packages" ] || { echo "❌ 找不到 $root/lib/$pyver/site-packages"; exit 1; }; \
+    rm -rf "$root/lib/python3"; \
+    ln -s "$pyver" "$root/lib/python3"
+
 # 与 builder 阶段同名同值。刻意不设 RSFSRC：slim 内没有源码树。
 ENV RSFROOT=/root/RSFAPP/
 ENV RSFDATA=/root/RSFDATA/
 ENV DATAPATH=/root/RSFDATA/
 ENV PATH=$RSFROOT/bin:$PATH
 ENV MANPATH=$RSFROOT/share/man:/usr/share/man
-# 同 builder 阶段：不带尾部冒号，避免把当前目录塞进库/模块搜索路径。
+# 同 builder 阶段：不带尾部冒号，避免把当前目录塞进库/模块搜索路径；
+# PYTHONPATH 同样经 lib/python3 链接，不写死 Python 小版本。
 ENV LD_LIBRARY_PATH=$RSFROOT/lib
-ENV PYTHONPATH=$RSFROOT/lib/python3.12/site-packages
+ENV PYTHONPATH=$RSFROOT/lib/python3/site-packages
 ENV JULIA_LOAD_PATH=$RSFROOT/lib:${JULIA_LOAD_PATH}:
 
 WORKDIR /root/RSFRUN

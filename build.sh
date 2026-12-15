@@ -80,6 +80,7 @@ check_dockerfile() {
         "libnetpbm-dev|noble 上 libnetpbm10-dev 只是虚拟包，只有它带头文件"
         "readlink|运行时依赖推导靠 readlink -f 规范化 usrmerge 路径，缺它清单为空"
         "libgomp1|多阶段镜像不保留编译层依赖，必须显式声明 libgomp1"
+        "lib/python3/site-packages|PYTHONPATH 必须走不写死 Python 版本的 lib/python3 路径"
         "AS full|缺少 full 目标阶段"
         "AS slim|缺少 slim 目标阶段"
     )
@@ -104,6 +105,13 @@ check_dockerfile() {
         echo "     configure --prefix = [$prefix]"
         echo "     ENV RSFROOT        = [$rsfroot]"
         echo "     二者必须相同，否则 PATH / PYTHONPATH 指向不存在的目录"
+        failed=1
+    fi
+
+    # 不变式：PYTHONPATH 不能写死 Python 小版本（如 python3.12），
+    # 否则基础镜像升级 Python 后会静默找不到 rsf/m8r 模块。
+    if grep -qE '^ENV PYTHONPATH=.*python3\.[0-9]+' "$DOCKERFILE"; then
+        echo "❌ ENV PYTHONPATH 写死了 Python 版本，应使用 lib/python3 符号链接"
         failed=1
     fi
 
