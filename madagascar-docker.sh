@@ -1,47 +1,41 @@
 #!/usr/bin/env bash
-# ============================================================
-#  Madagascar Docker 宿主辅助函数
-#
-#  用法（不要直接执行，source 进当前 shell）：
-#      [ -f ~/.madagascar-docker.sh ] && source ~/.madagascar-docker.sh
-#
-#  依赖：bash、docker。图形显示还需要 X11。
-#
-#  约定：
-#      $PWD        → /root/RSFRUN    （工作目录）
-#      $DATAPATH   → /root/RSFDATA   （RSF 二进制数据）
-#
-#  镜像默认 madagascar-slim:latest，可用 RSF_IMAGE 覆盖。
-# ============================================================
+# Madagascar Docker 宿主辅助函数。
+# 用法: 不要直接执行，source 到当前 shell。
+# 依赖: bash、docker；图形显示还需要 X11。
+# 约定: $PWD -> /root/RSFRUN；$DATAPATH -> /root/RSFDATA。
+# 默认镜像 madagascar-slim:latest，可用 RSF_IMAGE 覆盖。
 
-# 宿主机上的 RSF 数据目录。末尾斜杠是 Madagascar 的 DATAPATH 约定。
+# 末尾斜杠是 Madagascar 的 DATAPATH 约定。
 export DATAPATH="${DATAPATH:-$HOME/RSFDATA/}"
 
-# 默认镜像。可临时覆盖，例如：
-#   RSF_IMAGE=madagascar-full:latest dscons
+# 可用 RSF_IMAGE 覆盖默认镜像，例如 madagascar-full:latest。
 export RSF_IMAGE="${RSF_IMAGE:-madagascar-slim:latest}"
 
-# dstart / d / dstop 使用的常驻容器名。
 export RSF_CONTAINER="${RSF_CONTAINER:-madagascar}"
 
-# 额外 docker 参数（bash 数组）。需要挂数据盘或限制资源时设置，例如：
+# 额外 docker 参数（bash 数组），例如：
 #   RSF_EXTRA=(-v /mnt/segy:/segy:ro --cpus=4)
-# 括号里每个元素是一个独立参数；不设置时为空，不影响日常使用。
 if ! declare -p RSF_EXTRA >/dev/null 2>&1; then
     RSF_EXTRA=()
 fi
 
 
 # ------------------------------------------------------------
-# 内部：把公共 docker 参数拼进 _RSF_COMMON
-#   顺序为「docker run 的选项... 镜像」，后面直接接容器内命令。
+# 内部：组装公共 docker 参数（选项...镜像）。
 # ------------------------------------------------------------
 _rsf_common() {
     _RSF_COMMON=()
 
-    # 只有存在 DISPLAY 才接图形。
-    # --net=host 是为了 SSH 的 TCP 转发（DISPLAY=localhost:10.0）；
-    # 本地桌面走 Unix socket 时同样可用。
+    # 与宿主机同 UID/GID 运行，避免挂载目录生成 root 文件。
+    # 挂载 passwd/group 让容器内能解析用户名（OpenMPI 需要）；HOME 指向可写目录。
+    _RSF_COMMON+=(
+        --user "$(id -u):$(id -g)"
+        -e HOME=/tmp
+        -v /etc/passwd:/etc/passwd:ro
+        -v /etc/group:/etc/group:ro
+    )
+
+    # 有 DISPLAY 时启用 X11；--net=host 用于 SSH TCP 转发。
     if [ -n "${DISPLAY:-}" ]; then
         _RSF_COMMON+=(--net=host -e "DISPLAY=$DISPLAY")
 
@@ -49,19 +43,12 @@ _rsf_common() {
             _RSF_COMMON+=(-v /tmp/.X11-unix:/tmp/.X11-unix)
         fi
 
-        # 文件不存在时不能挂：Docker 会在宿主机建一个同名目录，
-        # 之后 X11 认证会莫名其妙失败。
+        # 文件不存在时不能挂载，否则 Docker 会创建同名目录。
         if [ -f "$HOME/.Xauthority" ]; then
-            _RSF_COMMON+=(-v "$HOME/.Xauthority:/root/.Xauthority")
+            _RSF_COMMON+=(-e XAUTHORITY=/root/.Xauthority -v "$HOME/.Xauthority:/root/.Xauthority")
         fi
-
-        # 整个 /tmp 与 /var/tmp 一般不需要挂，而且会覆盖容器自己的 /tmp。
-        # 如果 sfpen 在容器里报临时文件相关的错误，再取消下面这行注释：
-        # _RSF_COMMON+=(-v /tmp:/tmp -v /var/tmp:/var/tmp)
     fi
 
-    # 常见误用：把数组写成命令前缀（RSF_EXTRA=(...) dsf '...'），
-    # bash 会把整个括号内容当成一个字符串。给出明确提示。
     if [ "${#RSF_EXTRA[@]}" -eq 1 ] && [ "${RSF_EXTRA[0]:0:1}" = "(" ]; then
         echo "警告：RSF_EXTRA 被设置成了一个字符串。请单独一行写：" >&2
         echo "    RSF_EXTRA=(-v /mnt/segy:/segy:ro)" >&2
@@ -70,8 +57,7 @@ _rsf_common() {
 
     _RSF_COMMON+=("${RSF_EXTRA[@]}")
 
-    # 先建数据目录：否则 Docker 会以 root 身份创建，
-    # 宿主机普通用户之后写不进去。
+    # 先创建数据目录，避免被 Docker 以 root 创建。
     mkdir -p "${DATAPATH%/}"
 
     _RSF_COMMON+=(
@@ -84,7 +70,7 @@ _rsf_common() {
 
 
 # ------------------------------------------------------------
-# 内部：容器状态查询（按名字精确匹配，避免 filter 正则的歧义）
+# 内部：容器状态查询（按名字精确匹配）。
 # ------------------------------------------------------------
 _rsf_container_exists() {
     docker ps -a --format '{{.Names}}' | grep -qx "$RSF_CONTAINER"
@@ -99,14 +85,13 @@ _rsf_container_running() {
 # 一次性容器
 # ------------------------------------------------------------
 
-# 执行一条命令。不分配 TTY，容器内 stdin 为 /dev/null，
-# 可以避免 sfspike 这类生成程序等待输入。
+# 执行一条命令；不分配 TTY，stdin 为 /dev/null。
 drun() {
     _rsf_common
     docker run --rm "${_RSF_COMMON[@]}" "$@"
 }
 
-# 在容器内执行一整条命令或管道（由容器内的 sh 解析引号与重定向）。
+# 在容器内执行整条命令或管道（由容器内 sh 解析）。
 # 例：dsf 'sfspike n1=1000 k1=300 | sfbandpass fhi=2 | sfwiggle | sfpen'
 dsf() {
     if [ $# -eq 0 ]; then
@@ -117,8 +102,7 @@ dsf() {
     docker run --rm "${_RSF_COMMON[@]}" sh -c "$*"
 }
 
-# 运行 Python 脚本（m8r / rsf.proj 等）。
-# 例：dpy flow.py / dpy -c 'import m8r'
+# 运行 Python 脚本（m8r / rsf.proj 等），例：dpy flow.py。
 dpy() {
     if [ $# -eq 0 ]; then
         echo "用法: dpy <脚本.py> [参数...]" >&2
@@ -128,7 +112,7 @@ dpy() {
     docker run --rm "${_RSF_COMMON[@]}" python3 "$@"
 }
 
-# 一次性交互 shell：进去后直接敲 Madagascar 命令，退出即销毁。
+# 一次性交互 shell，退出即销毁。
 dsh() {
     if ! [ -t 0 ] || ! [ -t 1 ]; then
         echo "dsh 需要交互终端；非交互场景请用 drun / dsf" >&2
@@ -138,7 +122,7 @@ dsh() {
     docker run --rm -it "${_RSF_COMMON[@]}" bash
 }
 
-# 查看 RSF 头与数据统计（sfin + sfattr），可一次传多个文件。
+# 查看 RSF 头与数据统计（sfin + sfattr）。
 dinfo() {
     if [ $# -eq 0 ]; then
         echo "用法: dinfo file.rsf [file2.rsf ...]" >&2
@@ -154,7 +138,7 @@ dinfo() {
     ' _ "$@"
 }
 
-# 用 sfpen 显示 vplot 图形，可一次传多个文件（依次显示）。
+# 用 sfpen 依次显示 vplot 文件。
 dview() {
     if [ $# -eq 0 ]; then
         echo "用法: dview Fig/plot.vpl [更多.vpl ...]" >&2
@@ -170,9 +154,7 @@ dview() {
     ' _ "$@"
 }
 
-# 在容器内跑 mpirun。OpenMPI 默认拒绝以 root 运行，
-# 这里显式给出许可（容器内就是 root）。已在镜像内实测：
-# dmpi -n 2 hostname 输出两行；不设变量时 mpirun 按预期拒绝 root。
+# 若以 root 运行 mpirun，需要显式许可。
 dmpi() {
     _rsf_common
     docker run --rm "${_RSF_COMMON[@]}" \
@@ -185,8 +167,7 @@ dmpi() {
 # SCons
 # ------------------------------------------------------------
 
-# 在当前目录（含 SConstruct）跑 scons。
-# 不分配 TTY，因此可以在脚本、cron、CI 里调用。
+# 在当前目录运行 scons；不分配 TTY。
 dscons() {
     _rsf_common
     docker run --rm "${_RSF_COMMON[@]}" scons "$@"
@@ -197,7 +178,7 @@ dscons() {
 # 常驻容器
 # ------------------------------------------------------------
 
-# 启动常驻容器。挂载的是执行 dstart 时所在的目录。
+# 启动常驻容器，挂载当前目录。
 dstart() {
     if _rsf_container_exists; then
         echo "容器 $RSF_CONTAINER 已存在，请先 dstop（或换一个 RSF_CONTAINER）" >&2
@@ -220,7 +201,7 @@ d() {
     if _rsf_container_running; then
         container="$RSF_CONTAINER"
     else
-        # 兜底：按镜像 LABEL 查找，容器被改名也能找到。
+        # 按镜像 LABEL 查找容器。
         container=$(docker ps --filter "label=org.madagascar.variant" \
             --format '{{.Names}}' | head -1)
     fi
@@ -240,7 +221,33 @@ d() {
     fi
 }
 
-# 停止并删除常驻容器。
+# 以容器内 root 进入/执行常驻容器，用于修改 /root/RSFSRC 等；
+# 不要用它往挂载目录写文件（宿主机上会归 root）。
+droot() {
+    local container="" tty=()
+
+    if _rsf_container_running; then
+        container="$RSF_CONTAINER"
+    else
+        container=$(docker ps --filter "label=org.madagascar.variant" \
+            --format '{{.Names}}' | head -1)
+    fi
+
+    if [ -z "$container" ]; then
+        echo "没有运行中的 madagascar 容器，请先执行 dstart" >&2
+        return 1
+    fi
+
+    if [ $# -eq 0 ]; then
+        docker exec -u 0 -e HOME=/root -it "$container" bash
+    else
+        if [ -t 0 ] && [ -t 1 ]; then
+            tty=(-it)
+        fi
+        docker exec -u 0 -e HOME=/root "${tty[@]}" "$container" "$@"
+    fi
+}
+
 dstop() {
     docker stop "$RSF_CONTAINER" >/dev/null 2>&1 \
         && echo "已停止 $RSF_CONTAINER"

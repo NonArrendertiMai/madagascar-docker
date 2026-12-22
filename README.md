@@ -80,17 +80,20 @@ docker run --rm madagascar-slim:latest bash -c 'sfspike n1=10 | sfin'
 /root/RSFRUN     工作目录，WORKDIR
 ```
 
-镜像默认以 root 运行。可以直接用 `docker run` 挂载：
+直接 `docker run` 时镜像默认以 root 运行，生成的文件属 `root:root`。
+要避免这一点，加上 `--user "$(id -u):$(id -g)"` 和 `-e HOME=/tmp`：
 
 ```bash
 # 在含 SConstruct 的项目目录里跑 scons
 docker run --rm \
+  --user "$(id -u):$(id -g)" -e HOME=/tmp \
   -v "$PWD:/root/RSFRUN" -v ~/RSFDATA:/root/RSFDATA \
   -w /root/RSFRUN \
   madagascar-slim:latest scons
 
 # 直接运行 Madagascar 命令
 docker run --rm \
+  --user "$(id -u):$(id -g)" -e HOME=/tmp \
   -v "$PWD:/root/RSFRUN" -v ~/RSFDATA:/root/RSFDATA \
   -w /root/RSFRUN \
   madagascar-slim:latest sfin data.rsf
@@ -123,10 +126,15 @@ source ~/.bashrc
 | `dmpi <参数...>` | 跑 `mpirun`（已处理 root 运行限制） |
 | `dsh` | 一次性交互 shell |
 | `dstart` / `d` / `dstop` | 启动 / 进入 / 停止常驻容器 |
+| `droot [命令...]` | 以容器内 root 进入 / 执行常驻容器（改 `/root/RSFSRC` 用） |
 
 所有函数都会把当前目录挂到 `/root/RSFRUN`，把 `$DATAPATH`
 （默认 `~/RSFDATA`）挂到 `/root/RSFDATA`。镜像由 `RSF_IMAGE` 指定，
 默认 `madagascar-slim:latest`。
+
+除 `droot` 外，容器都以宿主机当前 UID/GID 运行（`--user "$(id -u):$(id -g)"`），
+容器内 `HOME=/tmp`，因此生成的 `.rsf`、`.rsf@`、SCons 产物在宿主机上归当前用户。
+脚本还会只读挂载宿主机的 `/etc/passwd` 和 `/etc/group`，让容器内能解析用户名。
 
 #### 常见用法
 
@@ -159,7 +167,22 @@ dsh
 dstart
 d sfin data.rsf
 dstop
+
+# full 镜像：平时以当前用户运行，改源码时用 droot
+RSF_IMAGE=madagascar-full:latest dstart
+droot            # 容器内 root shell；cd /root/RSFSRC 后 make / make install
+dstop
 ```
+
+**权限与属主**：旧版本脚本以 root 运行，可能已在 `~/test`、`~/RSFDATA`
+留下 `root:root` 文件，可一次性修正：
+
+```bash
+sudo chown -R "$USER:$USER" ~/test ~/RSFDATA
+```
+
+`droot` 只用于修改容器内的 `/root/RSFSRC` 等，不要用它往挂载目录写文件；
+修改保存在容器可写层，`dstop` 删除容器后丢失，长期保留需复制到宿主机或重新构建镜像。
 
 **切换镜像**：`RSF_IMAGE=madagascar-full:latest dscons`，或写进 `~/.bashrc` 长期生效。
 
@@ -186,8 +209,8 @@ dsf 'sfsegyread tape=/segy/line.sgy tfile=line.h > line.rsf'
 几点说明：
 
 - `sfget` 是**读头里的参数值**，不是下载工具；`sfdd` 用于数据类型转换。
-- `dmpi` 已设置 OpenMPI 以 root 运行所需的许可变量，并在镜像内实测通过
-  （`dmpi -n 2 hostname` 输出两行；不设变量时 `mpirun` 会拒绝以 root 运行）。
+- `dmpi` 以当前 UID 运行；若宿主机本身是 root，脚本会设置 OpenMPI 以 root
+  运行所需的许可变量（`dmpi -n 2 hostname` 输出两行）。
 - 绘图程序输出 `.vpl`，显示需要 X11（`dview` 或 `scons view`）；也可以不显示直接导出：
   `dsf 'vpconvert format=png fig.vpl'` 生成 `fig.png`。支持
   `ps` / `eps` / `png` / `svg` / `ppm` / `jpeg` / `tiff` / `gif`；
@@ -201,9 +224,8 @@ dsf 'sfsegyread tape=/segy/line.sgy tfile=line.h > line.rsf'
 要用 `scons view` / `sfpen` 显示图形：
 
 ```bash
-# 允许容器访问 X11
-xhost +local:docker
-xhost +local:root
+# 允许本机用户访问 X11（脚本会挂载 ~/.Xauthority，通常不需要）
+xhost +si:localuser:"$USER"
 
 # 若通过 SSH 连接，需要开启 X11 转发（/etc/ssh/sshd_config）
 #   X11Forwarding yes
@@ -213,10 +235,11 @@ xhost +local:root
 ```
 
 辅助脚本检测到 `DISPLAY` 时会自动加 `--net=host`，并挂载
-`/tmp/.X11-unix` 与 `~/.Xauthority`（文件不存在就不挂）。
-本地桌面和 SSH X11 转发都适用；SSH 转发时 `DISPLAY` 常是 `主机名:10.0`，
-这时 `--net=host` 是必需的（去掉会报 `Can't open display`）。常驻容器在
-`dstart` 时固定了当时的 `DISPLAY`，换会话后请先 `dstop` 再 `dstart`。
+`/tmp/.X11-unix` 与 `~/.Xauthority`（文件不存在就不挂），同时设置
+`XAUTHORITY=/root/.Xauthority`。本地桌面和 SSH X11 转发都适用；SSH 转发时
+`DISPLAY` 常是 `主机名:10.0`，这时 `--net=host` 是必需的（去掉会报
+`Can't open display`）。常驻容器在 `dstart` 时固定了当时的 `DISPLAY`，
+换会话后请先 `dstop` 再 `dstart`。
 
 脚本不挂载整个 `/tmp` 和 `/var/tmp`（实测出图不需要，挂载反而会覆盖容器
 自己的 `/tmp`）。万一遇到容器内临时文件相关的报错，可在脚本里取消对应注释后重试。

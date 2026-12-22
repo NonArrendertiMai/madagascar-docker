@@ -1,6 +1,4 @@
-# 注意：Docker 的匹配模式里 `.git` 只匹配仓库根目录的那个，
-# 要排除克隆下来的源码自带的 .git（RSFSRC/.git）必须用 **/.git。
-# 否则浅克隆的 .git 会被 COPY 进镜像，白占磁盘。
+# 排除 Git 元数据（含 RSFSRC/.git）。
 .git
 **/.git
 .github
@@ -9,7 +7,7 @@ madagascar-docker.sh
 *.tar.gz
 *.sha256
 
-# 本地文档与 CI 中间产物：与镜像无关，不必进构建上下文
+# 本地文档与 CI 中间产物。
 NOTES.md
 *.docx
 release-notes.md

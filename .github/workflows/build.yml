@@ -16,7 +16,7 @@ on:
 permissions:
   contents: write
 
-# 防止定时任务与手动触发重叠：两次构建同时跑会互相抢磁盘和 release tag
+# 防止定时任务与手动触发重叠。
 concurrency:
   group: madagascar-docker-build
   cancel-in-progress: false
@@ -24,33 +24,24 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # full 需要完整重编译，耗时较长。
-    # 注意：timeout-minutes 只能写在 job 或 step 上，写在顶层会让整个 workflow 校验失败。
+    # full 重编译耗时较长；timeout-minutes 只能写在 job 或 step 上。
     timeout-minutes: 120
 
     steps:
-      # ========================================
       # 1. 获取当前仓库
-      # ========================================
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      # ========================================
-      # 2. 腾出磁盘空间
-      #    runner 开机只剩约 14 GB（预装的 Android/dotnet/ghc 等用不到），
-      #    而 builder 缓存 + 两镜像 + 两 tar.gz 峰值接近这个数。
-      #    磁盘耗尽的典型表现是"编译成功后导出失败"，最贵的那种失败。
-      # ========================================
+      # 2. 腾出磁盘空间：可用空间充足时跳过清理。
       - name: Free disk space
         shell: bash
-        # 刻意不加 set -e：runner 镜像版本会变，某个路径不存在不该让构建失败
+        # 路径不存在不让构建失败。
         run: |
           set -uo pipefail
           echo "before:"
           df -h /
 
-          # 删 30 GB 文件本身要几分钟。盘够大时不值得每周都付这个时间：
-          # 本轮实测 runner 是 145 GB 盘、开机就有 91 GB 可用。
+          # 盘够大时跳过清理。
           avail=$(df --output=avail -BG / | tail -1 | tr -dc '0-9')
           avail=${avail:-0}
           if [ "$avail" -ge 20 ]; then
@@ -70,9 +61,7 @@ jobs:
           echo "after:"
           df -h /
 
-      # ========================================
-      # 3. 获取 Madagascar master 最新版本
-      # ========================================
+      # 3. 获取 Madagascar master 最新版本。
       - name: Get Madagascar version
         id: madagascar
         shell: bash
@@ -95,7 +84,7 @@ jobs:
 
           COMMIT_SHA=$(git rev-parse FETCH_HEAD)
           COMMIT_DATE=$(git show -s --format=%cd --date=short "$COMMIT_SHA")
-          # 版本号 = 日期（去横线）+ 上游短 SHA，避免同一天多次提交撞名
+          # 版本号 = 日期 + 7 位短 SHA。
           VERSION="$(echo "$COMMIT_DATE" | tr -d '-')-${COMMIT_SHA:0:7}"
 
           echo
@@ -109,9 +98,7 @@ jobs:
           echo "commit_date=$COMMIT_DATE" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      # ========================================
-      # 4. 检查是否已经发布过这个 commit
-      # ========================================
+      # 4. 检查是否已经发布过这个 commit。
       - name: Check previous release
         id: previous
         shell: bash
@@ -125,9 +112,7 @@ jobs:
           echo "Checking previous release"
           echo "========================================"
 
-          # 只认本项目命名规则的 tag（YYYYMMDD-<7 位 SHA>）。
-          # 手工创建的 release 不参与"上游有没有更新"的判断：否则它一旦成为
-          # 最新的 release，按需构建就会永远判定为 UPDATED，每周白跑一次。
+          # 只识别本项目自动 release 的 tag（YYYYMMDD-<7 位 SHA>）。
           RELEASE_TAGS=$(gh release list \
             --repo "$GH_REPO" \
             --limit 50 \
@@ -171,9 +156,7 @@ jobs:
           echo "first_build=false" >> "$GITHUB_OUTPUT"
           echo "previous_commit=$PREVIOUS_COMMIT" >> "$GITHUB_OUTPUT"
 
-      # ========================================
-      # 5. 判断是否需要构建
-      # ========================================
+      # 5. 判断是否需要构建。
       - name: Determine whether build is required
         id: decision
         shell: bash
@@ -183,7 +166,7 @@ jobs:
           PREVIOUS_COMMIT: ${{ steps.previous.outputs.previous_commit }}
           PREVIOUS_TAG: ${{ steps.previous.outputs.tag }}
           FIRST_BUILD: ${{ steps.previous.outputs.first_build }}
-          # 定时触发时 inputs 上下文为空，展开后是空字符串，不等于 "true"
+          # 定时触发时 inputs.force 为空字符串。
           FORCE: ${{ inputs.force }}
         run: |
           set -euo pipefail
@@ -192,10 +175,7 @@ jobs:
           echo "Build decision"
           echo "========================================"
 
-          # 强制重建优先：改了 Dockerfile / build.sh 但上游没动时必须走这条，
-          # 否则按需构建会永远跳过，新镜像永远发不出去。
-          # 变量一律用 ${X:-}：CI 会把输出写成空字符串，本地复现时则可能是未定义，
-          # 在 set -u 下后者会直接报错。
+          # 强制重建；变量统一用 ${X:-} 兼容未定义。
           if [ "${FORCE:-}" = "true" ]; then
             echo "FORCE -> 忽略上游状态，强制重建"
             echo "build=true" >> "$GITHUB_OUTPUT"
@@ -206,8 +186,7 @@ jobs:
             echo "NO UPDATE -> Madagascar master unchanged, skip"
             echo "build=false" >> "$GITHUB_OUTPUT"
           elif [ -n "${PREVIOUS_TAG:-}" ] && [ "${PREVIOUS_TAG}" = "${CURRENT_VERSION:-}" ]; then
-            # 兜底：release 说明被手工改过、取不到 commit 时，用 tag 判断。
-            # tag 就是 日期-短SHA，与本次算出的 version 逐字相同即同一个上游提交。
+            # release 说明缺失时用 tag 判断。
             echo "NO UPDATE (tag ${PREVIOUS_TAG} == ${CURRENT_VERSION}) -> skip"
             echo "build=false" >> "$GITHUB_OUTPUT"
           else
@@ -215,13 +194,7 @@ jobs:
             echo "build=true" >> "$GITHUB_OUTPUT"
           fi
 
-      # ========================================
-      # 6. 构建两个镜像（含自检）
-      #    单一 Dockerfile 的 full / slim 两个目标，共用 builder 阶段，
-      #    因此 compile 只执行一次。RSF_COMMIT_PIN 保证构建内容与第 2 步
-      #    决策时看到的 commit 完全一致——即使期间 master 又被推了新提交。
-      #    自检在 build.sh 内部完成：不通过就不会产出 step output。
-      # ========================================
+      # 6. 构建 full/slim 并自检；RSF_COMMIT_PIN 锁定决策时的 commit。
       - name: Build and smoke test images
         id: build
         if: steps.decision.outputs.build == 'true'
@@ -233,10 +206,7 @@ jobs:
           chmod +x build.sh
           ./build.sh
 
-      # ========================================
-      # 7. 清理构建缓存，为导出留磁盘
-      #    只删构建缓存，已打 tag 的镜像不受影响。
-      # ========================================
+      # 7. 清理构建缓存，保留已打 tag 的镜像。
       - name: Reclaim build cache
         if: steps.decision.outputs.build == 'true'
         shell: bash
@@ -248,9 +218,7 @@ jobs:
           echo "Disk after:"
           df -h / | tail -1
 
-      # ========================================
-      # 8. 导出镜像
-      # ========================================
+      # 8. 导出镜像。
       - name: Export images
         if: steps.decision.outputs.build == 'true'
         shell: bash
@@ -263,8 +231,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          # 镜像引用自身含冒号（madagascar-full:20261001），
-          # 所以不能用冒号做分隔符切分，直接按位置传参。
+          # 镜像名含冒号，按位置传参。
           export_images() {
             local name="$1" tagged="$2" latest="$3"
             echo
@@ -281,8 +248,7 @@ jobs:
           export_images full "$FULL" "$FULL_LATEST"
           export_images slim "$SLIM" "$SLIM_LATEST"
 
-          # 产物完整性：gzip 能否解开、sha256 是否自洽、大小量级是否正常。
-          # 任一项不过，用户拿到的就是坏包——比构建失败更难被发现。
+          # 校验产物完整性。
           echo
           for name in full slim; do
             f="madagascar-${name}-${VERSION}.tar.gz"
@@ -296,9 +262,7 @@ jobs:
           echo
           df -h / | tail -1
 
-      # ========================================
-      # 9. 创建 GitHub Release
-      # ========================================
+      # 9. 创建 GitHub Release。
       - name: Create GitHub Release
         if: steps.decision.outputs.build == 'true'
         shell: bash
@@ -352,9 +316,7 @@ jobs:
           注意：4.x 起已无 \`sfftw\` 命令，请用 \`sffft\`（SConstruct 中写 \`fft\`）。
           EOF
 
-          # tag 形如 20261210-0e2229d：上游换了提交就是新 tag，不会撞名。
-          # 但强制重建同一个提交（改 Dockerfile 后重发）仍会撞名，
-          # 所以这里保留覆盖逻辑：存在就替换资产并更新说明，不存在才创建。
+          # 同名 release 存在则覆盖资产，否则创建。
           if gh release view "${VERSION}" --repo "$GH_REPO" >/dev/null 2>&1; then
             echo "Release ${VERSION} 已存在，覆盖资产并更新说明"
             gh release upload "${VERSION}" \
@@ -371,7 +333,7 @@ jobs:
             echo "Release updated: $RELEASE_NAME"
           else
             echo "创建新的 Release ${VERSION}"
-            # --target 让 tag 指向本次运行实际使用的提交，而不是默认分支的当前 HEAD
+            # tag 指向本次运行使用的提交。
             gh release create "${VERSION}" \
               --repo "$GH_REPO" \
               --target "${{ github.sha }}" \
@@ -384,9 +346,7 @@ jobs:
             echo "Release created: $RELEASE_NAME"
           fi
 
-          # 只保留最近 4 个 release：资产每周约 1.36 GB，无限增长没有意义。
-          # 只动 tag 形如 YYYYMMDD-<7 位 SHA> 的，避免误伤手工创建的 release。
-          # 清理失败不算构建失败——镜像已经发布成功了。
+          # 只保留最近 4 个自动 release；清理失败不影响发布。
           KEEP=4
           gh release list --repo "$GH_REPO" --limit 100 --json tagName --jq '.[].tagName' \
             | { grep -E '^[0-9]{8}-[0-9a-f]{7}$' || true; } \
