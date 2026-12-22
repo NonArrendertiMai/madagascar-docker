@@ -141,7 +141,9 @@ source ~/.bashrc
 `dstart` 在启动时把当前目录挂到 `/root/RSFRUN`；一次性命令（`drun`、`dscons` 等）
 按执行时的当前目录挂载。`d` / `droot` 只进入已有容器，不会改变挂载目录。
 宿主机 `$DATAPATH` 挂载到容器内相同绝对路径，并设置容器内 `DATAPATH` 为该路径。
-镜像由 `RSF_IMAGE` 指定，默认 `madagascar-slim:latest`。
+镜像可用 `RSF_IMAGE` 指定；未指定时自动选择本地已加载的镜像：优先
+`madagascar-slim:latest`，没有则用 `madagascar-full:latest`，两者都没有会报错提示先
+`docker load`。只下载 full 也能直接用；同时存在时默认 slim。
 
 除 `droot` 外，容器都以宿主机当前 UID/GID 运行（`--user "$(id -u):$(id -g)"`），
 容器内 `HOME=/tmp`，因此生成的 `.rsf`、`.rsf@`、SCons 产物在宿主机上归当前用户。

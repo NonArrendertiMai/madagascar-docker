@@ -3,13 +3,13 @@
 # 用法: 不要直接执行，source 到当前 shell。
 # 依赖: bash、docker；图形显示还需要 X11。
 # 约定: $PWD -> /root/RSFRUN；$DATAPATH 挂载到容器内相同绝对路径。
-# 默认镜像 madagascar-slim:latest，可用 RSF_IMAGE 覆盖。
+# 可用 RSF_IMAGE 指定镜像；未设置时自动选择已加载的 slim/full。
 
 # 末尾斜杠是 Madagascar 的 DATAPATH 约定。
 export DATAPATH="${DATAPATH:-$HOME/RSFDATA/}"
 
-# 可用 RSF_IMAGE 覆盖默认镜像，例如 madagascar-full:latest。
-export RSF_IMAGE="${RSF_IMAGE:-madagascar-slim:latest}"
+# 可用 RSF_IMAGE 指定镜像；未设置时自动选择已加载的 slim/full。
+export RSF_IMAGE="${RSF_IMAGE:-}"
 
 export RSF_CONTAINER="${RSF_CONTAINER:-madagascar}"
 
@@ -20,11 +20,31 @@ if ! declare -p RSF_EXTRA >/dev/null 2>&1; then
 fi
 
 
+# 选择镜像：显式 RSF_IMAGE 优先；否则 slim > full。
+_rsf_image() {
+    local image="${RSF_IMAGE:-}"
+    if [ -z "$image" ]; then
+        if docker image inspect madagascar-slim:latest >/dev/null 2>&1; then
+            image=madagascar-slim:latest
+        elif docker image inspect madagascar-full:latest >/dev/null 2>&1; then
+            image=madagascar-full:latest
+        else
+            echo "未找到 madagascar-slim:latest 或 madagascar-full:latest，请先 docker load 镜像" >&2
+            return 1
+        fi
+    fi
+    printf '%s\n' "$image"
+}
+
 # ------------------------------------------------------------
 # 内部：组装公共 docker 参数（选项...镜像）。
 # ------------------------------------------------------------
 _rsf_common() {
     _RSF_COMMON=()
+
+    local image
+    image=$(_rsf_image) || return 1
+    _RSF_IMAGE="$image"
 
     # 与宿主机同 UID/GID 运行，避免挂载目录生成 root 文件。
     # 挂载 passwd/group 让容器内能解析用户名（OpenMPI 需要）；HOME 指向可写目录。
@@ -74,7 +94,7 @@ _rsf_common() {
         -v "$datapath:$datapath"
         -v "$PWD:/root/RSFRUN"
         -w /root/RSFRUN
-        "$RSF_IMAGE"
+        "$_RSF_IMAGE"
     )
 }
 
@@ -97,7 +117,7 @@ _rsf_container_running() {
 
 # 执行一条命令；不分配 TTY，stdin 为 /dev/null。
 drun() {
-    _rsf_common
+    _rsf_common || return 1
     docker run --rm "${_RSF_COMMON[@]}" "$@"
 }
 
@@ -108,7 +128,7 @@ dsf() {
         echo "用法: dsf 'Madagascar 命令或管道'" >&2
         return 2
     fi
-    _rsf_common
+    _rsf_common || return 1
     docker run --rm "${_RSF_COMMON[@]}" sh -c "$*"
 }
 
@@ -118,7 +138,7 @@ dpy() {
         echo "用法: dpy <脚本.py> [参数...]" >&2
         return 2
     fi
-    _rsf_common
+    _rsf_common || return 1
     docker run --rm "${_RSF_COMMON[@]}" python3 "$@"
 }
 
@@ -128,7 +148,7 @@ dsh() {
         echo "dsh 需要交互终端；非交互场景请用 drun / dsf" >&2
         return 1
     fi
-    _rsf_common
+    _rsf_common || return 1
     docker run --rm -it "${_RSF_COMMON[@]}" bash
 }
 
@@ -138,7 +158,7 @@ dinfo() {
         echo "用法: dinfo file.rsf [file2.rsf ...]" >&2
         return 2
     fi
-    _rsf_common
+    _rsf_common || return 1
     docker run --rm "${_RSF_COMMON[@]}" sh -c '
         for f in "$@"; do
             echo "===== $f ====="
@@ -158,7 +178,7 @@ dview() {
         echo "dview: 没有 DISPLAY，无法显示图形；请先配置 X11（见 README）。" >&2
         return 1
     fi
-    _rsf_common
+    _rsf_common || return 1
     docker run --rm "${_RSF_COMMON[@]}" sh -c '
         for f in "$@"; do sfpen "$f"; done
     ' _ "$@"
@@ -166,7 +186,7 @@ dview() {
 
 # 若以 root 运行 mpirun，需要显式许可。
 dmpi() {
-    _rsf_common
+    _rsf_common || return 1
     docker run --rm "${_RSF_COMMON[@]}" \
         env OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1 \
         mpirun "$@"
@@ -179,7 +199,7 @@ dmpi() {
 
 # 在当前目录运行 scons；不分配 TTY。
 dscons() {
-    _rsf_common
+    _rsf_common || return 1
     docker run --rm "${_RSF_COMMON[@]}" scons "$@"
 }
 
@@ -195,13 +215,13 @@ dstart() {
         return 1
     fi
 
-    _rsf_common
+    _rsf_common || return 1
     docker run -d \
         --name "$RSF_CONTAINER" \
         --restart unless-stopped \
         "${_RSF_COMMON[@]}" \
         sleep infinity >/dev/null \
-        && echo "已启动 $RSF_CONTAINER：$PWD → /root/RSFRUN（镜像 $RSF_IMAGE）"
+        && echo "已启动 $RSF_CONTAINER：$PWD → /root/RSFRUN（镜像 $_RSF_IMAGE）"
 }
 
 # 在常驻容器里执行命令；不带参数则进入交互 shell。
