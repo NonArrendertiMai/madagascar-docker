@@ -27,7 +27,7 @@
 ### 1. 下载
 
 在 [Releases](https://github.com/NonArrendertiMai/madagascar-docker/releases) 页选择版本，
-下载所需的两个文件：
+每个镜像需要下载两个文件（只下载 slim 或 full 其中一个即可）：
 
 - `madagascar-slim-<版本>.tar.gz` 或 `madagascar-full-<版本>.tar.gz`
 - 同名的 `.sha256` 校验文件
@@ -42,7 +42,7 @@ curl -L --fail -O "$BASE/madagascar-slim-$VERSION.tar.gz"
 curl -L --fail -O "$BASE/madagascar-slim-$VERSION.tar.gz.sha256"
 ```
 
-要 full 就把文件名里的 `slim` 换成 `full`。
+要 full 就把文件名里的 `slim` 换成 `full`。只下载其中一个镜像时，辅助脚本会自动使用已加载的那个。
 
 ### 2. 校验并导入
 
@@ -63,6 +63,7 @@ docker load -i madagascar-slim-$VERSION.tar.gz
 ```bash
 docker images | grep madagascar
 docker run --rm madagascar-slim:latest bash -c 'sfspike n1=10 | sfin'
+# 只下载了 full 时把 madagascar-slim 换成 madagascar-full
 ```
 
 能画出 `sfspike` 的内容就说明镜像可用。
@@ -108,6 +109,8 @@ docker run --rm \
   -w /root/RSFRUN \
   madagascar-slim:latest sfin data.rsf
 ```
+
+只下载了 full 时，把示例里的 `madagascar-slim:latest` 换成 `madagascar-full:latest`。
 
 ### 辅助脚本（推荐）
 
