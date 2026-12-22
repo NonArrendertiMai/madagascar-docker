@@ -2,7 +2,7 @@
 # Madagascar Docker 宿主辅助函数。
 # 用法: 不要直接执行，source 到当前 shell。
 # 依赖: bash、docker；图形显示还需要 X11。
-# 约定: $PWD -> /root/RSFRUN；$DATAPATH -> /root/RSFDATA。
+# 约定: $PWD -> /root/RSFRUN；$DATAPATH 挂载到容器内相同绝对路径。
 # 默认镜像 madagascar-slim:latest，可用 RSF_IMAGE 覆盖。
 
 # 末尾斜杠是 Madagascar 的 DATAPATH 约定。
@@ -58,11 +58,21 @@ _rsf_common() {
     _RSF_COMMON+=("${RSF_EXTRA[@]}")
 
     # 先创建数据目录，避免被 Docker 以 root 创建。
-    mkdir -p "${DATAPATH%/}"
+    # 容器内 DATAPATH 与宿主机同路径，RSF 头文件在两边都能解析。
+    local datapath="${DATAPATH%/}"
+    [ -n "$datapath" ] || datapath="$HOME/RSFDATA"
+    case "$datapath" in
+        /*) ;;
+        *) datapath="$PWD/$datapath" ;;
+    esac
+    mkdir -p "$datapath"
+    datapath=$(cd "$datapath" && pwd -P)
 
     _RSF_COMMON+=(
+        -e "DATAPATH=$datapath/"
+        -e "RSFDATA=$datapath/"
+        -v "$datapath:$datapath"
         -v "$PWD:/root/RSFRUN"
-        -v "${DATAPATH%/}:/root/RSFDATA"
         -w /root/RSFRUN
         "$RSF_IMAGE"
     )

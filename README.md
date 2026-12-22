@@ -76,25 +76,35 @@ docker run --rm madagascar-slim:latest bash -c 'sfspike n1=10 | sfin'
 ```
 /root/RSFAPP     安装产物（bin / lib / share）  → RSFROOT
 /root/RSFSRC     源码树（仅 full）               → RSFSRC
-/root/RSFDATA    DATAPATH，二进制数据
 /root/RSFRUN     工作目录，WORKDIR
+$DATAPATH        二进制数据，容器内使用相同绝对路径
 ```
 
+辅助脚本会把宿主机 `$DATAPATH`（默认 `~/RSFDATA`）挂载到容器内**相同绝对路径**，
+并把容器内 `DATAPATH` / `RSFDATA` 设为该路径。这样 RSF 头文件里的 `in=...`
+在宿主机和容器内都能解析。此前用旧脚本生成的 `.rsf` 仍写着 `/root/RSFDATA/...`，
+需重新生成，或把头文件里的该前缀替换成宿主机 `$DATAPATH`。
+
 直接 `docker run` 时镜像默认以 root 运行，生成的文件属 `root:root`。
-要避免这一点，加上 `--user "$(id -u):$(id -g)"` 和 `-e HOME=/tmp`：
+要避免这一点并保持路径一致，先建好数据目录，再加上 `--user`、`HOME=/tmp`、
+`-e DATAPATH` 和同路径挂载：
 
 ```bash
+mkdir -p ~/RSFDATA
+
 # 在含 SConstruct 的项目目录里跑 scons
 docker run --rm \
   --user "$(id -u):$(id -g)" -e HOME=/tmp \
-  -v "$PWD:/root/RSFRUN" -v ~/RSFDATA:/root/RSFDATA \
+  -e "DATAPATH=$HOME/RSFDATA/" -e "RSFDATA=$HOME/RSFDATA/" \
+  -v "$PWD:/root/RSFRUN" -v "$HOME/RSFDATA:$HOME/RSFDATA" \
   -w /root/RSFRUN \
   madagascar-slim:latest scons
 
 # 直接运行 Madagascar 命令
 docker run --rm \
   --user "$(id -u):$(id -g)" -e HOME=/tmp \
-  -v "$PWD:/root/RSFRUN" -v ~/RSFDATA:/root/RSFDATA \
+  -e "DATAPATH=$HOME/RSFDATA/" -e "RSFDATA=$HOME/RSFDATA/" \
+  -v "$PWD:/root/RSFRUN" -v "$HOME/RSFDATA:$HOME/RSFDATA" \
   -w /root/RSFRUN \
   madagascar-slim:latest sfin data.rsf
 ```
@@ -128,9 +138,10 @@ source ~/.bashrc
 | `dstart` / `d` / `dstop` | 启动 / 进入 / 停止常驻容器 |
 | `droot [命令...]` | 以容器内 root 进入 / 执行常驻容器（改 `/root/RSFSRC` 用） |
 
-所有函数都会把当前目录挂到 `/root/RSFRUN`，把 `$DATAPATH`
-（默认 `~/RSFDATA`）挂到 `/root/RSFDATA`。镜像由 `RSF_IMAGE` 指定，
-默认 `madagascar-slim:latest`。
+`dstart` 在启动时把当前目录挂到 `/root/RSFRUN`；一次性命令（`drun`、`dscons` 等）
+按执行时的当前目录挂载。`d` / `droot` 只进入已有容器，不会改变挂载目录。
+宿主机 `$DATAPATH` 挂载到容器内相同绝对路径，并设置容器内 `DATAPATH` 为该路径。
+镜像由 `RSF_IMAGE` 指定，默认 `madagascar-slim:latest`。
 
 除 `droot` 外，容器都以宿主机当前 UID/GID 运行（`--user "$(id -u):$(id -g)"`），
 容器内 `HOME=/tmp`，因此生成的 `.rsf`、`.rsf@`、SCons 产物在宿主机上归当前用户。
