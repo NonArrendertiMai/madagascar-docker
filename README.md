@@ -25,43 +25,31 @@
 在 [Releases](https://github.com/NonArrendertiMai/madagascar-docker/releases) 页选择版本，
 或直接下载最新版：
 
-full 版
-
 ```bash
+# full 版
 curl -fLO https://github.com/NonArrendertiMai/madagascar-docker/releases/latest/download/madagascar-full.tar.gz
-```
 
-slim 版
-
-```bash
+# slim 版
 curl -fLO https://github.com/NonArrendertiMai/madagascar-docker/releases/latest/download/madagascar-slim.tar.gz
 ```
 
 下载指定版本时，将 `latest/download` 换成 `download/<版本>`，例如 `20261210-0e2229d`：
 
-full 版
-
 ```bash
+# full 版
 curl -fLO https://github.com/NonArrendertiMai/madagascar-docker/releases/download/20261210-0e2229d/madagascar-full.tar.gz
-```
 
-slim 版
-
-```bash
+# slim 版
 curl -fLO https://github.com/NonArrendertiMai/madagascar-docker/releases/download/20261210-0e2229d/madagascar-slim.tar.gz
 ```
 
 ### 2. 导入
 
-full 版
-
 ```bash
+# full 版
 docker load -i madagascar-full.tar.gz
-```
 
-slim 版
-
-```bash
+# slim 版
 docker load -i madagascar-slim.tar.gz
 ```
 
@@ -83,16 +71,12 @@ docker images | grep madagascar
 
 ### 3. 验证
 
-full 版
-
 ```bash
+# full 版
 docker images | grep madagascar
 docker run --rm madagascar-full:latest bash -c 'sfspike n1=10 | sfin'
-```
 
-slim 版
-
-```bash
+# slim 版
 docker images | grep madagascar
 docker run --rm madagascar-slim:latest bash -c 'sfspike n1=10 | sfin'
 ```
