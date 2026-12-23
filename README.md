@@ -8,7 +8,7 @@
 
 | | full | slim |
 |---|---|---|
-| 镜像 | `madagascar-full:YYYYMMDD-<短SHA>`<br>`madagascar-full:latest` | `madagascar-slim:YYYYMMDD-<短SHA>`<br>`madagascar-slim:latest` |
+| 镜像标签 | `madagascar-full:YYYYMMDD-<短SHA>`<br>`madagascar-full:latest` | `madagascar-slim:YYYYMMDD-<短SHA>`<br>`madagascar-slim:latest` |
 | 压缩包大小 | 约 986 MB | 约 375 MB |
 | 源码树 | ✅ `/root/RSFSRC` | ❌ |
 | 编译器与 SWIG | ✅ gcc / gfortran / make / swig | ❌ |
