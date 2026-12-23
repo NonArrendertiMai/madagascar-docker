@@ -27,33 +27,33 @@
 ### 1. 下载
 
 在 [Releases](https://github.com/NonArrendertiMai/madagascar-docker/releases) 页选择版本，
-每个镜像需要下载两个文件（只下载 slim 或 full 其中一个即可）：
-
-- `madagascar-slim-<版本>.tar.gz` 或 `madagascar-full-<版本>.tar.gz`
-- 同名的 `.sha256` 校验文件
-
-以 `20261210-0e2229d` 为例：
+或直接下载最新版：
 
 ```bash
-VERSION=20261210-0e2229d
-BASE=https://github.com/NonArrendertiMai/madagascar-docker/releases/download/$VERSION
-
-curl -L --fail -O "$BASE/madagascar-slim-$VERSION.tar.gz"
-curl -L --fail -O "$BASE/madagascar-slim-$VERSION.tar.gz.sha256"
+curl -fLO https://github.com/NonArrendertiMai/madagascar-docker/releases/latest/download/madagascar-slim.tar.gz
+curl -fLO https://github.com/NonArrendertiMai/madagascar-docker/releases/latest/download/madagascar-slim.tar.gz.sha256
 ```
 
-要 full 就把文件名里的 `slim` 换成 `full`。只下载其中一个镜像时，辅助脚本会自动使用已加载的那个。
+要 full 就把 `slim` 换成 `full`。只下载其中一个镜像时，辅助脚本会自动使用已加载的那个。
+
+下载指定版本时，把 `latest/download` 换成 `download/<版本>`，例如 `20261210-0e2229d`：
+
+```bash
+curl -fLO https://github.com/NonArrendertiMai/madagascar-docker/releases/download/20261210-0e2229d/madagascar-slim.tar.gz
+curl -fLO https://github.com/NonArrendertiMai/madagascar-docker/releases/download/20261210-0e2229d/madagascar-slim.tar.gz.sha256
+```
 
 ### 2. 校验并导入
 
 ```bash
-sha256sum -c madagascar-slim-$VERSION.tar.gz.sha256
-docker load -i madagascar-slim-$VERSION.tar.gz
+sha256sum -c madagascar-slim.tar.gz.sha256
+docker load -i madagascar-slim.tar.gz
 ```
 
 `docker load` 能直接读取 gzip 压缩包，不必先解压（等价于
 `gunzip -c ... | docker load`）。导入后得到两个 tag：
-`madagascar-slim:$VERSION` 和 `madagascar-slim:latest`。
+`madagascar-slim:<版本>` 和 `madagascar-slim:latest`。资产文件名不带版本号，
+可用 `docker images | grep madagascar` 查看 tag，完整上游 commit 见下文「镜像溯源」。
 
 **离线分发**：目标机器不能上网时，提前把 `.tar.gz` 与 `.sha256` 拷过去，
 在目标机器上执行上面两条命令即可。

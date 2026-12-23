@@ -227,11 +227,10 @@ jobs:
           FULL_LATEST: ${{ steps.build.outputs.full_latest }}
           SLIM:        ${{ steps.build.outputs.slim_image }}
           SLIM_LATEST: ${{ steps.build.outputs.slim_latest }}
-          VERSION:     ${{ steps.build.outputs.version }}
         run: |
           set -euo pipefail
 
-          # 镜像名含冒号，按位置传参。
+          # 资产名固定，方便 releases/latest/download 直接下载。
           export_images() {
             local name="$1" tagged="$2" latest="$3"
             echo
@@ -239,10 +238,10 @@ jobs:
             echo "  $tagged"
             echo "  $latest"
             docker save "$tagged" "$latest" \
-              | gzip -c > "madagascar-${name}-${VERSION}.tar.gz"
-            sha256sum "madagascar-${name}-${VERSION}.tar.gz" \
-              > "madagascar-${name}-${VERSION}.tar.gz.sha256"
-            ls -lh "madagascar-${name}-${VERSION}.tar.gz"
+              | gzip -c > "madagascar-${name}.tar.gz"
+            sha256sum "madagascar-${name}.tar.gz" \
+              > "madagascar-${name}.tar.gz.sha256"
+            ls -lh "madagascar-${name}.tar.gz"
           }
 
           export_images full "$FULL" "$FULL_LATEST"
@@ -251,7 +250,7 @@ jobs:
           # 校验产物完整性。
           echo
           for name in full slim; do
-            f="madagascar-${name}-${VERSION}.tar.gz"
+            f="madagascar-${name}.tar.gz"
             gunzip -t "$f"
             sha256sum -c "$f.sha256"
             mb=$(( $(stat -c%s "$f") / 1024 / 1024 ))
@@ -303,11 +302,13 @@ jobs:
           ### 离线导入
 
           \`\`\`bash
-          gunzip -c madagascar-full-${VERSION}.tar.gz | docker load
-          gunzip -c madagascar-slim-${VERSION}.tar.gz | docker load
+          gunzip -c madagascar-full.tar.gz | docker load
+          gunzip -c madagascar-slim.tar.gz | docker load
           \`\`\`
 
           每个 tar.gz 同时包含版本 tag 与 \`latest\` tag。附 SHA256 校验文件。
+          资产名不带版本号；版本信息见 Release tag、镜像 tag 与
+          \`org.ahay.src-commit\` 标签。
 
           ### 镜像内可用程序
 
@@ -322,10 +323,10 @@ jobs:
             gh release upload "${VERSION}" \
               --repo "$GH_REPO" \
               --clobber \
-              "madagascar-full-${VERSION}.tar.gz" \
-              "madagascar-full-${VERSION}.tar.gz.sha256" \
-              "madagascar-slim-${VERSION}.tar.gz" \
-              "madagascar-slim-${VERSION}.tar.gz.sha256"
+              "madagascar-full.tar.gz" \
+              "madagascar-full.tar.gz.sha256" \
+              "madagascar-slim.tar.gz" \
+              "madagascar-slim.tar.gz.sha256"
             gh release edit "${VERSION}" \
               --repo "$GH_REPO" \
               --title "$RELEASE_NAME" \
@@ -339,10 +340,10 @@ jobs:
               --target "${{ github.sha }}" \
               --title "$RELEASE_NAME" \
               --notes-file release-notes.md \
-              "madagascar-full-${VERSION}.tar.gz" \
-              "madagascar-full-${VERSION}.tar.gz.sha256" \
-              "madagascar-slim-${VERSION}.tar.gz" \
-              "madagascar-slim-${VERSION}.tar.gz.sha256"
+              "madagascar-full.tar.gz" \
+              "madagascar-full.tar.gz.sha256" \
+              "madagascar-slim.tar.gz" \
+              "madagascar-slim.tar.gz.sha256"
             echo "Release created: $RELEASE_NAME"
           fi
 
