@@ -66,7 +66,7 @@ docker run --rm madagascar-slim:latest bash -c 'sfspike n1=10 | sfin'
 # 只下载了 full 时把 madagascar-slim 换成 madagascar-full
 ```
 
-能画出 `sfspike` 的内容就说明镜像可用。
+能打印出 `sfspike` 的 RSF 头信息就说明镜像可用。
 
 ---
 
@@ -101,13 +101,7 @@ docker run --rm \
   -w /root/RSFRUN \
   madagascar-slim:latest scons
 
-# 直接运行 Madagascar 命令
-docker run --rm \
-  --user "$(id -u):$(id -g)" -e HOME=/tmp \
-  -e "DATAPATH=$HOME/RSFDATA/" -e "RSFDATA=$HOME/RSFDATA/" \
-  -v "$PWD:/root/RSFRUN" -v "$HOME/RSFDATA:$HOME/RSFDATA" \
-  -w /root/RSFRUN \
-  madagascar-slim:latest sfin data.rsf
+# 其他命令把最后的 scons 换成要执行的命令，例如 sfin data.rsf
 ```
 
 只下载了 full 时，把示例里的 `madagascar-slim:latest` 换成 `madagascar-full:latest`。
@@ -190,8 +184,8 @@ droot            # 容器内 root shell；cd /root/RSFSRC 后 make / make instal
 dstop
 ```
 
-**权限与属主**：旧版本脚本以 root 运行，可能已在 `~/test`、`~/RSFDATA`
-留下 `root:root` 文件，可一次性修正：
+**权限与属主**：若挂载目录中已有 `root:root` 文件（旧版脚本以 root 运行留下），
+可一次性修正：
 
 ```bash
 sudo chown -R "$USER:$USER" ~/test ~/RSFDATA
@@ -257,8 +251,7 @@ xhost +si:localuser:"$USER"
 `Can't open display`）。常驻容器在 `dstart` 时固定了当时的 `DISPLAY`，
 换会话后请先 `dstop` 再 `dstart`。
 
-脚本不挂载整个 `/tmp` 和 `/var/tmp`（实测出图不需要，挂载反而会覆盖容器
-自己的 `/tmp`）。万一遇到容器内临时文件相关的报错，可在脚本里取消对应注释后重试。
+脚本不挂载整个 `/tmp` 和 `/var/tmp`。若遇到容器内临时文件相关的报错，再按需添加挂载。
 
 ### 镜像溯源
 

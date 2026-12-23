@@ -8,7 +8,6 @@
 # 末尾斜杠是 Madagascar 的 DATAPATH 约定。
 export DATAPATH="${DATAPATH:-$HOME/RSFDATA/}"
 
-# 可用 RSF_IMAGE 指定镜像；未设置时自动选择已加载的 slim/full。
 export RSF_IMAGE="${RSF_IMAGE:-}"
 
 export RSF_CONTAINER="${RSF_CONTAINER:-madagascar}"
