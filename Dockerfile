@@ -57,12 +57,8 @@ RUN mkdir -p /runtime && \
 
 RUN mkdir -p /root/RSFDATA /root/RSFRUN
 
-# 镜像内附 GPL v2 许可证；slim 也会随 RSFAPP 一起带上。
-COPY COPYING.txt /root/RSFAPP/share/doc/madagascar/COPYING.txt
-
-# 非 root 用户需要遍历 /root 才能访问 RSFAPP，且许可证文件需可读。
-RUN chmod o+x /root \
-    && chmod o+r /root/RSFAPP/share/doc/madagascar/COPYING.txt
+# 非 root 用户需要遍历 /root 才能访问 RSFAPP。
+RUN chmod o+x /root
 
 # 由 build.sh 注入；完整 SHA 写入镜像标签。
 ARG RSF_COMMIT=unknown
