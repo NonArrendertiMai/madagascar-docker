@@ -320,6 +320,16 @@ jobs:
           # 同名 release 存在则覆盖资产，否则创建。
           if gh release view "${VERSION}" --repo "$GH_REPO" >/dev/null 2>&1; then
             echo "Release ${VERSION} 已存在，覆盖资产并更新说明"
+
+            # 清除旧命名的版本化资产，避免与固定文件名并存。
+            gh api "repos/${GH_REPO}/releases/tags/${VERSION}" \
+              --jq '.assets[] | select(.name | test("^madagascar-(full|slim)-[0-9]{8}-[0-9a-f]{7}\\.tar\\.gz(\\.sha256)?$")) | "\(.id) \(.name)"' \
+              | while read -r asset_id asset_name; do
+                  echo "删除旧命名资产: $asset_name"
+                  gh api --method DELETE "repos/${GH_REPO}/releases/assets/${asset_id}" >/dev/null \
+                    || echo "⚠ 删除旧资产失败: $asset_name"
+                done || echo "⚠ 旧命名资产清理未完成（不影响本次发布）"
+
             gh release upload "${VERSION}" \
               --repo "$GH_REPO" \
               --clobber \
